@@ -39,6 +39,8 @@ enum endpoint_learning {
 	X(moh_max_duration) \
 	X(moh_max_repeats) \
 	X(redis_expires_secs) \
+	X(valkey_cluster_db) \
+	X(valkey_cluster_retries) \
 	X(default_tos) \
 	X(control_tos) \
 	X(graphite_interval) \
@@ -195,6 +197,8 @@ enum endpoint_learning {
 	X(mqtt_publish_topic) \
 	X(janus_secret) \
 	X(db_media_cache) \
+	X(valkey_cluster_nodes) \
+	X(valkey_cluster_auth) \
 
 #define RTPE_CONFIG_ENDPOINT_PARAMS \
 	X(graphite_ep) \

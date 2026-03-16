@@ -4,7 +4,7 @@
 #include <sys/types.h>
 #include <glib.h>
 #include <sys/types.h>
-#include <hiredis/hiredis.h>
+#include "redis_compat.h"
 
 #include "compat.h"
 #include "socket.h"
@@ -77,7 +77,7 @@ struct redis {
 	unsigned int	released;		/* times redis_check_conn() let go of lock */
 
 	struct event_base		*async_ev;
-	struct redisAsyncContext	*async_ctx;
+	redisAsyncContext		*async_ctx;
 	struct ssl_st			*async_ssl;	/* its TLS, freed with it */
 	mutex_t				async_lock;
 	GQueue				async_queue;
@@ -125,6 +125,8 @@ extern struct redis		*rtpe_redis_write_disabled;
 extern struct redis		*rtpe_redis_notify;
 
 
+void redis_register_cluster(void (*update_fn)(call_t *), void (*delete_fn)(call_t *));
+
 void redis_notify_loop(void *d);
 void redis_delete_async_loop(void *d);
 
@@ -147,6 +149,10 @@ void redis_repair_free(void);
 int redis_tls_init(void);
 void redis_tls_free(void);
 int redis_tls_start(redisContext *, const char *name, int64_t timeout_us, struct ssl_st **);
+
+/* for the cluster backend (redis_cluster.c) */
+str redis_call_serialize(call_t *c, arena_t *buf, void **to_free);
+void redis_call_deserialize(const str *data, const str *callid, bool foreign);
 
 
 #endif
