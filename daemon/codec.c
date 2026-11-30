@@ -3224,7 +3224,8 @@ uint64_t codec_encoder_pts(struct codec_ssrc_handler *ch, struct ssrc_entry_call
 	if (!ch || !ch->encoder) {
 		if (!ssrc_in)
 			return 0;
-		uint64_t cur = atomic_get_na(&ssrc_in->stats->timestamp);
+		// an RTP timestamp, kept in a signed atomic_t, must not be sign-extended
+		uint64_t cur = (uint32_t) atomic_get_na(&ssrc_in->stats->timestamp);
 		// return the TS of the next expected packet
 		if (ch)
 			cur += (uint64_t) ch->ptime * ch->handler->source_pt.clock_rate / 1000;
