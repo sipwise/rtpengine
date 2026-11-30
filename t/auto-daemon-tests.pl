@@ -23842,6 +23842,84 @@ rcv($sock_a, $port_b, rtpm(0, 4009, 9120, $ssrc, "\x00" x 160));
 
 
 
+# no transcoding, RFC payload type present, RTP timestamp past 2^31
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.1 6018)], [qw(198.51.100.3 6020)]);
+
+($port_a) = offer('no transcoding, RFC payload type present, RTP timestamp past 2^31',
+	{ ICE => 'remove', replace => ['origin'], flags => ['inject DTMF'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6018 RTP/AVP 0 8 96
+c=IN IP4 198.51.100.1
+a=rtpmap:96 telephone-event/8000
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 203.0.113.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8 96
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:96 telephone-event/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_b) = answer('no transcoding, RFC payload type present, RTP timestamp past 2^31',
+	{ ICE => 'remove', replace => ['origin'], flags => ['inject DTMF'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=audio 6020 RTP/AVP 0 8 96
+c=IN IP4 198.51.100.3
+a=rtpmap:96 telephone-event/8000
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 1 IN IP4 203.0.113.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8 96
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:96 telephone-event/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+snd($sock_a, $port_b, rtp(0, 1000, 3000000000, 0x1234, "\x00" x 160));
+($ssrc) = rcv($sock_b, $port_a, rtpm(0, 1000, 3000000000, -1, "\x00" x 160));
+snd($sock_a, $port_b, rtp(0, 1001, 3000000160, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(0, 1001, 3000000160, $ssrc, "\x00" x 160));
+
+$resp = rtpe_req('play DTMF', 'inject DTMF towards B past 2^31',
+	{ 'from-tag' => ft(), code => '0', volume => 10, duration => 100 });
+
+snd($sock_a, $port_b, rtp(0, 1002, 3000000320, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(96 | 0x80, 1002, 3000000320, $ssrc, "\x00\x0a\x00\xa0"));
+snd($sock_a, $port_b, rtp(0, 1003, 3000000480, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(96, 1003, 3000000320, $ssrc, "\x00\x0a\x01\x40"));
+snd($sock_a, $port_b, rtp(0, 1004, 3000000640, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(96, 1004, 3000000320, $ssrc, "\x00\x0a\x01\xe0"));
+snd($sock_a, $port_b, rtp(0, 1005, 3000000800, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(96, 1005, 3000000320, $ssrc, "\x00\x0a\x02\x80"));
+snd($sock_a, $port_b, rtp(0, 1006, 3000000960, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(96, 1006, 3000000320, $ssrc, "\x00\x8a\x03\x20"));
+rcv($sock_b, $port_a, rtpm(96, 1007, 3000000320, $ssrc, "\x00\x8a\x03\x20"));
+rcv($sock_b, $port_a, rtpm(96, 1008, 3000000320, $ssrc, "\x00\x8a\x03\x20"));
+snd($sock_a, $port_b, rtp(0, 1007, 3000001120, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(0, 1009, 3000001120, $ssrc, "\x00" x 160));
+
+
+
+
 # transcoding, RFC payload type present on both sides
 
 ($sock_a, $sock_b) = new_call([qw(198.51.100.1 6110)], [qw(198.51.100.3 6112)]);
