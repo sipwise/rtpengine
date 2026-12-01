@@ -641,6 +641,56 @@ a=rtcp:PORT
 a=rtcp-mux
 SDP
 
+new_call;
+
+offer('rtpp-flags: bare to-tag flag in delete', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 2000 RTP/AVP 0
+c=IN IP4 198.51.100.1
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+answer('rtpp-flags: bare to-tag flag in delete', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=audio 2002 RTP/AVP 0
+c=IN IP4 198.51.100.3
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+my $resp = rtpe_req('delete', 'rtpp-flags: bare to-tag flag, unknown to-tag',
+	{ 'from-tag' => ft(), 'rtpp-flags' => 'to-tag=unknown-to-tag to-tag', 'delete-delay' => 0 });
+is $resp->{warning}, "Call-ID not found or tags didn't match", 'unknown to-tag not matched';
+
+$resp = rtpe_req('delete', 'rtpp-flags: bare to-tag flag, known to-tag',
+	{ 'from-tag' => ft(), 'rtpp-flags' => 'to-tag=' . tt() . ' to-tag', 'delete-delay' => 0 });
+is $resp->{warning}, undef, 'known to-tag matched';
+
 
 #done_testing;NGCP::Rtpengine::AutoTest::terminate('f00');exit;
 done_testing();
