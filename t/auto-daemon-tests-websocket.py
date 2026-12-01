@@ -135,6 +135,63 @@ class TestHTTPDisconnectStress(unittest.TestCase):
                     conn.close()
 
 
+class TestHTTPReadiness(unittest.TestCase):
+    def testDrainAndRecovery(self):
+        import http.client
+        import time
+
+        def request(method, path, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", 9191, timeout=5)
+            try:
+                conn.request(method, path, body=body,
+                             headers={"Content-Type": "text/plain", "Connection": "close"})
+                response = conn.getresponse()
+                return response.status, response.read(), response.getheader("Content-Length")
+            finally:
+                conn.close()
+
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                status, body, _ = request("GET", "/ping")
+            except (OSError, http.client.HTTPException):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+                continue
+            self.assertEqual((status, body), (200, b"pong\n"))
+            break
+
+        def cli(command):
+            status, body, _ = request("POST", "/cli", command)
+            self.assertEqual(status, 200)
+            return body
+
+        original = cli("list maxsessions")
+        match = re.fullmatch(rb"Maximum sessions configured on rtpengine: (-?\d+)\s*", original)
+        self.assertIsNotNone(match, original)
+        original_limit = int(match.group(1))
+
+        def set_limit(limit):
+            result = cli(f"set maxsessions {limit}")
+            self.assertIn(f"Success setting maxsessions to {limit}".encode(), result)
+
+        self.addCleanup(set_limit, original_limit)
+        for limit, expected_status, expected_body in (
+                (-1, 200, b"ready\n"),
+                (5, 200, b"ready\n"),
+                (0, 503, b"draining\n"),
+                (-1, 200, b"ready\n")):
+            with self.subTest(maxsessions=limit):
+                set_limit(limit)
+                status, body, length = request("GET", "/readyz")
+                self.assertEqual(status, expected_status)
+                self.assertEqual(body, expected_body)
+                self.assertEqual(length, str(len(expected_body)))
+                status, body, length = request("GET", "/ping")
+                self.assertEqual((status, body, length), (200, b"pong\n", "5"))
+
+
 class TestWSEcho(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

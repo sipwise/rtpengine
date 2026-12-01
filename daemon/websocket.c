@@ -399,6 +399,19 @@ static const char *websocket_http_ping(struct websocket_message *wm) {
 }
 
 
+/* Report not ready while draining or shutting down. */
+static const char *websocket_http_ready(struct websocket_message *wm) {
+	ilogs(http, LOG_DEBUG, "Responding to GET /readyz");
+	if (rtpe_shutdown)
+		websocket_http_complete(wm->wc, 503, "text/plain", 14, "shutting down\n");
+	else if (atomic_get_na(&rtpe_config.max_sessions) == 0)
+		websocket_http_complete(wm->wc, 503, "text/plain", 9, "draining\n");
+	else
+		websocket_http_complete(wm->wc, 200, "text/plain", 6, "ready\n");
+	return NULL;
+}
+
+
 TYPED_GHASHTABLE(metric_types_ht, char, void, c_str_hash, c_str_equal, NULL, NULL)
 
 static const char *websocket_http_metrics(struct websocket_message *wm) {
@@ -667,6 +680,8 @@ static int websocket_http_get(struct websocket_conn *wc) {
 
 	if (!strcmp(uri, "/ping"))
 		handler = websocket_http_ping;
+	else if (!strcmp(uri, "/readyz"))
+		handler = websocket_http_ready;
 	else if (!strncmp(uri, "/cli/", 5))
 		handler = websocket_http_cli;
 	else if (!strcmp(uri, "/metrics"))
