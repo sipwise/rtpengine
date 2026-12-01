@@ -26,6 +26,25 @@ Example:
     curl -s http://127.0.0.1:2225/ping
     # -> pong
 
+## Readiness Probe
+
+For HTTP and HTTPS, `GET /readyz` reports whether draining or shutdown is in progress:
+
+| Condition | HTTP status | Response body |
+| --- | --- | --- |
+| Daemon is shutting down | 503 | `shutting down` |
+| `max-sessions` is 0 | 503 | `draining` |
+| Otherwise, including an unlimited session limit (-1) | 200 | `ready` |
+
+Response bodies end with a newline. Setting `maxsessions` to 0 through the CLI
+makes the instance not ready while existing sessions continue. Restoring a
+positive limit or -1 makes it ready again, unless it is shutting down.
+
+Use `/ping` to check that the HTTP server responds, even while draining.
+
+Both endpoints use the optional HTTP/HTTPS listener. Keep this listener on a
+trusted network: it also exposes management operations.
+
 ## CLI Interface
 
 This interface supports the same commands as the CLI tool `rtpengine-ctl` that
