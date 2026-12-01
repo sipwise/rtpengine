@@ -31,12 +31,16 @@ static bool get_key_val(str * key, str * val, str *in_out)
 {
 	if (!str_token_sep(key, in_out, ' '))
 		return false;
-	// key=value ?
-	str k;
+	/* key=value ?
+	 * a bare key (so no `=`) must leave the `val` as null:
+	 * callers distinguish `to-tag` from `to-tag=...` etc. via `val.s`.
+	 * Not using `str_token_sep() here, as it also returns a trailing token
+	 * without a separator, leaving an empty non-null remainder. */
+	str k, v = *key;
 	*val = STR_NULL;
-	if (!str_token_sep(&k, key, '='))
+	if (!str_token(&k, &v, '='))
 		return true;
-	*val = *key;
+	*val = v;
 	*key = k;
 	return true;
 }
