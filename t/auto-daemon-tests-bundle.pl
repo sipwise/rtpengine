@@ -1406,14 +1406,11 @@ a=mid:a
 a=rtpmap:0 PCMU/8000
 a=sendrecv
 a=rtcp:PORT
-m=video PORT RTP/AVP 105
+m=video 0 RTP/AVP 105
 c=IN IP4 0.0.0.0
 a=mid:v
-a=rtpmap:105 H264/90000
-a=sendrecv
-a=rtcp:PORT
 SDP
-# XXX ^ should disable the video media?
+# ^ video left out of the answer, rejected like an explicit zero port
 
 
 
@@ -1539,14 +1536,11 @@ a=mid:a
 a=rtpmap:0 PCMU/8000
 a=sendrecv
 a=rtcp:PORT
-m=video PORT RTP/AVP 105
+m=video 0 RTP/AVP 105
 c=IN IP4 0.0.0.0
 a=mid:v
-a=rtpmap:105 H264/90000
-a=sendrecv
-a=rtcp:PORT
 SDP
-# XXX ^ should disable the video media?
+# ^ video left out of the answer, rejected like an explicit zero port
 
 
 
@@ -1669,21 +1663,18 @@ v=0
 o=- 1545997027 1 IN IP4 198.51.100.1
 s=tester
 t=0 0
-a=group:BUNDLE a v
+a=group:BUNDLE a
 m=audio PORT RTP/AVP 0
 c=IN IP4 203.0.113.1
 a=mid:a
 a=rtpmap:0 PCMU/8000
 a=sendrecv
 a=rtcp:PORT
-m=video PORT RTP/AVP 105
+m=video 0 RTP/AVP 105
 c=IN IP4 0.0.0.0
 a=mid:v
-a=rtpmap:105 H264/90000
-a=sendrecv
-a=rtcp:PORT
 SDP
-# XXX ^ should disable the video media?
+# ^ video left out of the answer, rejected like an explicit zero port
 
 
 

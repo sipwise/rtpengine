@@ -3926,6 +3926,43 @@ static bool monologue_open_ports(struct call_monologue *ml) {
 	return true;
 }
 
+/**
+ * Require the answer to contain exactly the same m= lines as the offer.
+ *
+ * Some answerers just leave out the media they don't support, instead of
+ * rejecting it with a zero port (actually this is against RFC).
+ *
+ * Workadound such misbehaving answerers, by handling these medias as rejected,
+ * so that the offerer gets them back with a zero port.
+ *
+ * Medias present in the answer have been marked with an `update_iter`
+ * of at least `answer_iter` (values only grow within a call).
+ */
+__attribute__((nonnull(1, 2)))
+static void monologue_reject_unanswered_medias(struct call_monologue *sender_ml,
+		struct call_monologue *receiver_ml, unsigned int answer_iter)
+{
+	for (unsigned int i = 0; i < sender_ml->medias->len; i++)
+	{
+		struct call_media *sender_media = sender_ml->medias->pdata[i];
+		if (!sender_media || sender_media->update_iter >= answer_iter)
+			continue;
+
+		IQUEUE_FOREACH(&sender_media->media_subscriptions, ms)
+		{
+			struct call_media *receiver_media = ms->media;
+			if (receiver_media->monologue != receiver_ml)
+				continue;
+
+			ilog(LOG_INFO, "Media #%u (" STR_FORMAT ") is missing in the answer, rejecting it (with media 0)",
+					sender_media->index, STR_FMT(&sender_media->type));
+			__disable_streams(receiver_media, receiver_media->streams.length);
+			__disable_streams(sender_media, sender_media->streams.length);
+			break;
+		}
+	}
+}
+
 /* called with call->master_lock held in W */
 int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *streams,
 		sdp_ng_flags *flags)
@@ -3964,6 +4001,9 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 	g_auto(str_ht) mid_tracker_sender = str_ht_new();
 	g_auto(str_ht) mid_tracker_receiver = str_ht_new();
 
+	/* answerer's medias present in the answer get marked with (at least) this value */
+	unsigned int answer_iter = ++sender_ml->call->update_iter;
+
 	for (__auto_type sp_iter = streams->head; sp_iter; sp_iter = sp_iter->next) {
 		struct stream_params *sp = sp_iter->data;
 		dbg_int("processing media stream #%u", sp->index);
@@ -3990,6 +4030,9 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 		/* sender's side, get by index */
 		sender_media = __get_media(sender_ml, sp, flags, 0, mid_tracker_sender);
 		sender_media->media_sdp_id = sp->media_sdp_id;
+
+		/* keep it for future inconsistency checks (medias ignored/removed by the answerer) */
+		sender_media->update_iter = answer_iter;
 
 		/* receiver's side, try media subscriptions lookup, fall back to index-based lookup */
 		receiver_media = NULL;
@@ -4171,6 +4214,10 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 
 		sdp_sp_move(&sender_media->sp, sp);
 	}
+
+	/* make sure to keep media 0 for those medias simply removed from SDP answer by answerer */
+	if (flags->opmode == OP_ANSWER)
+		monologue_reject_unanswered_medias(sender_ml, receiver_ml, answer_iter);
 
 	monologue_bundle_accept(sender_ml, flags);
 	if (flags->opmode == OP_OFFER)
