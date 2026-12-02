@@ -3935,6 +3935,15 @@ static bool monologue_open_ports(struct call_monologue *ml) {
  * Workadound such misbehaving answerers, by handling these medias as rejected,
  * so that the offerer gets them back with a zero port.
  *
+ * Important, only the offerer's side gets disabled and nothing gets released,
+ * because a later answer can still bring the media back (e.g. a final answer after
+ * a provisional one, another branch, or a re-INVITE that goes elsewhere):
+ *
+ * - offerer's side: its endpoint maps keep the sockets, so the next answer
+ *   with this media finds the same map again and the offerer gets the same port
+ * - answerer's side: left untouched. Answers never re-attach its endpoint map,
+ *   so disabling it would loose the media for any later answer on this branch.
+ *
  * Medias present in the answer have been marked with an `update_iter`
  * of at least `answer_iter` (values only grow within a call).
  */
@@ -3957,7 +3966,7 @@ static void monologue_reject_unanswered_medias(struct call_monologue *sender_ml,
 			ilog(LOG_INFO, "Media #%u (" STR_FORMAT ") is missing in the answer, rejecting it (with media 0)",
 					sender_media->index, STR_FMT(&sender_media->type));
 			__disable_streams(receiver_media, receiver_media->streams.length);
-			__disable_streams(sender_media, sender_media->streams.length);
+			/* leave the sender untouched */
 			break;
 		}
 	}
@@ -6170,6 +6179,38 @@ static void __tags_unassociate_all(struct call_monologue *a) {
 	g_hash_table_remove_all(a->associated_tags);
 }
 
+/**
+ * Shutdown a media, releasing everything what has been allocated for it, namely
+ * kernel forwarding, players and timers, codec handlers, ICE and DTLS states
+ * and ofc those local ports/sockets of all its endpoint maps.
+ *
+ * Must be called with call->master_lock held in W.
+ */
+__attribute__((nonnull(1, 2)))
+static void __media_release(struct call_media *media, const char *reason) {
+	__media_unconfirm(media, reason);
+	call_media_stop(media);
+	codec_handlers_free(media);
+	ice_shutdown(&media->ice_agent);
+
+	IQUEUE_FOREACH(&media->streams, ps)
+	{
+		dtls_shutdown(ps);
+		/* keep reporting the local endpoint (CDR, stats, cli) once the socket is gone */
+		if (ps->selected_sfd && ps->selected_sfd->socket.local.port)
+			ps->last_local_endpoint = ps->selected_sfd->socket.local;
+		ps->selected_sfd = NULL;
+		t_queue_clear_full(&ps->sfds, stream_fd_dec);
+	}
+
+	/* sockets get closed, once the last user (e.g. a bundled media) drops them */
+	media->endpoint_map = NULL;
+	IQUEUE_FOREACH(&media->endpoint_maps, em)
+	{
+		t_queue_clear_full(&em->intf_sfds, free_release_sfd_intf_list);
+	}
+}
+
 void monologue_destroy(struct call_monologue *monologue) {
 	call_t *call;
 
@@ -6186,23 +6227,12 @@ void monologue_destroy(struct call_monologue *monologue) {
 	if (monologue->viabranch.s)
 		t_hash_table_remove(call->viabranches, &monologue->viabranch);
 
-	// close sockets
+	// shut medias down and close sockets
 	for (unsigned int i = 0; i < monologue->medias->len; i++) {
 		struct call_media *m = monologue->medias->pdata[i];
 		if (!m)
 			continue;
-		IQUEUE_FOREACH(&m->streams, ps) {
-			if (ps->selected_sfd && ps->selected_sfd->socket.local.port)
-				ps->last_local_endpoint = ps->selected_sfd->socket.local;
-			ps->selected_sfd = NULL;
-
-			stream_fd *sfd;
-			while ((sfd = t_queue_pop_head(&ps->sfds)))
-				stream_fd_dec(sfd);
-		}
-		if (m->endpoint_map)
-			t_queue_clear_full(&m->endpoint_map->intf_sfds, free_release_sfd_intf_list);
-		m->endpoint_map = NULL;
+		__media_release(m, "destroying monologue");
 	}
 
 	monologue->deleted_us = 0;
