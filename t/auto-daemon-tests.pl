@@ -7755,6 +7755,381 @@ SDP
 
 
 
+# answerer leaves out a media:
+# the offerer gets it back rejected (zero port), nothing gets released
+
+($sock_a, $sock_b, $sock_c, $sock_d) = new_call(
+	[qw(198.51.100.56 2450)], [qw(198.51.100.56 2452)],
+	[qw(198.51.100.56 3450)], [qw(198.51.100.56 3452)],
+);
+
+($port_a, undef, $port_b, $port_bx) = offer('missing m=text in answer', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 2450 RTP/AVP 0 8
+m=text 2452 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_c) = answer('missing m=text in answer', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3450 RTP/AVP 0 8
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text 0 RTP/AVP 98 99
+c=IN IP4 0.0.0.0
+SDP
+
+# audio still flows
+snd($sock_a, $port_c,  rtp(8, 1000, 3000, 0x1234, "\x99" x 160));
+rcv($sock_c, $port_a, rtpm(8, 1000, 3000, 0x1234, "\x99" x 160));
+snd($sock_c, $port_a,  rtp(8, 2000, 4000, 0x5678, "\x88" x 160));
+rcv($sock_a, $port_c, rtpm(8, 2000, 4000, 0x5678, "\x88" x 160));
+
+# text ports offered to the answerer stay bound, but nothing gets forwarded
+snd($sock_d, $port_b, rtp(98, 3000, 5000, 0x2345, "\x41" x 10));
+snd($sock_d, $port_bx, rtp(98, 3001, 5000, 0x2345, "\x41" x 10));
+rcv_no($sock_b);
+
+# re-negotiation: rejected again
+($port_a, undef, $port_b, $port_bx) = offer('missing m=text in answer, re-offer', { }, <<SDP);
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 2450 RTP/AVP 0 8
+m=text 2452 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_c) = answer('missing m=text in answer, re-offer', { }, <<SDP);
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3450 RTP/AVP 0 8
+----------------------------
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text 0 RTP/AVP 98 99
+c=IN IP4 0.0.0.0
+SDP
+
+snd($sock_a, $port_c,  rtp(8, 1001, 3160, 0x1234, "\x99" x 160));
+rcv($sock_c, $port_a, rtpm(8, 1001, 3160, 0x1234, "\x99" x 160));
+snd($sock_c, $port_a,  rtp(8, 2001, 4160, 0x5678, "\x88" x 160));
+rcv($sock_a, $port_c, rtpm(8, 2001, 4160, 0x5678, "\x88" x 160));
+
+# text ports offered to the answerer stay bound, but nothing gets forwarded
+snd($sock_d, $port_b, rtp(98, 3002, 5000, 0x2345, "\x41" x 10));
+snd($sock_d, $port_bx, rtp(98, 3003, 5000, 0x2345, "\x41" x 10));
+rcv_no($sock_b);
+
+
+
+# answerer rejects a media with zero port
+
+($sock_a, $sock_b, $sock_c, $sock_d) = new_call(
+	[qw(198.51.100.56 2454)], [qw(198.51.100.56 2456)],
+	[qw(198.51.100.56 3454)], [qw(198.51.100.56 3456)],
+);
+
+($port_a, undef, $port_b, $port_bx) = offer('rejected m=text in answer', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 2454 RTP/AVP 0 8
+m=text 2456 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_c) = answer('rejected m=text in answer', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3454 RTP/AVP 0 8
+m=text 0 RTP/AVP 98 99
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text 0 RTP/AVP 98 99
+c=IN IP4 0.0.0.0
+SDP
+
+snd($sock_a, $port_c,  rtp(8, 1000, 3000, 0x1234, "\x99" x 160));
+rcv($sock_c, $port_a, rtpm(8, 1000, 3000, 0x1234, "\x99" x 160));
+snd($sock_c, $port_a,  rtp(8, 2000, 4000, 0x5678, "\x88" x 160));
+rcv($sock_a, $port_c, rtpm(8, 2000, 4000, 0x5678, "\x88" x 160));
+
+# text ports offered to the answerer stay bound, but nothing gets forwarded
+snd($sock_d, $port_b, rtp(98, 3000, 5000, 0x2345, "\x41" x 10));
+snd($sock_d, $port_bx, rtp(98, 3001, 5000, 0x2345, "\x41" x 10));
+rcv_no($sock_b);
+
+
+
+# answerer leaves out a media and brings it back on the same to-tag
+# (e.g. 183 without it, then 200 with it): nothing has been released,
+# so the media works again and the offerer keeps its port
+
+($sock_a, $sock_b, $sock_c, $sock_d) = new_call(
+	[qw(198.51.100.56 2460)], [qw(198.51.100.56 2462)],
+	[qw(198.51.100.56 3460)], [qw(198.51.100.56 3462)],
+);
+
+($port_a, undef, $port_b) = offer('missing m=text in answer, brought back', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 2460 RTP/AVP 0 8
+m=text 2462 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+# provisional answer without text (offerer's wildcard map stays unfilled)
+answer('missing m=text in answer, brought back', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3460 RTP/AVP 0 8
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text 0 RTP/AVP 98 99
+c=IN IP4 0.0.0.0
+SDP
+
+# final answer with text: the media is back
+my ($port_txt1, $port_txt2);
+($port_c, undef, $port_txt1) = answer('missing m=text in answer, brought back', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3460 RTP/AVP 0 8
+m=text 3462 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+snd($sock_b, $port_txt1,  rtp(98, 3000, 5000, 0x2345, "\x41" x 10));
+rcv($sock_d, $port_b,    rtpm(98, 3000, 5000, 0x2345, "\x41" x 10));
+snd($sock_d, $port_b,     rtp(98, 4000, 6000, 0x6789, "\x42" x 10));
+rcv($sock_b, $port_txt1, rtpm(98, 4000, 6000, 0x6789, "\x42" x 10));
+
+# flip-flop: dropped again, then back again (the filled map is found by the answerer's address)
+answer('missing m=text in answer, brought back', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3460 RTP/AVP 0 8
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text 0 RTP/AVP 98 99
+c=IN IP4 0.0.0.0
+SDP
+
+($port_c, undef, $port_txt2) = answer('missing m=text in answer, brought back', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+c=IN IP4 198.51.100.56
+t=0 0
+m=audio 3460 RTP/AVP 0 8
+m=text 3462 RTP/AVP 98 99
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+----------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=text PORT RTP/AVP 98 99
+c=IN IP4 203.0.113.1
+a=rtpmap:98 t140/1000
+a=rtpmap:99 red/1000
+a=fmtp:99 98/98/98
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+is($port_txt2, $port_txt1, 'offerer keeps its text port');
+
+snd($sock_b, $port_txt2,  rtp(98, 3001, 5010, 0x2345, "\x41" x 10));
+rcv($sock_d, $port_b,    rtpm(98, 3001, 5010, 0x2345, "\x41" x 10));
+snd($sock_d, $port_b,     rtp(98, 4001, 6010, 0x6789, "\x42" x 10));
+rcv($sock_b, $port_txt2, rtpm(98, 4001, 6010, 0x6789, "\x42" x 10));
+
+
+
 if ($extended_tests) {
 
 new_call;
