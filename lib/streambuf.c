@@ -173,6 +173,7 @@ char *streambuf_getline(struct streambuf *b) {
 }
 
 size_t streambuf_bufsize(struct streambuf *b) {
+	LOCK(&b->lock);
 	return b->buf->len;
 }
 
