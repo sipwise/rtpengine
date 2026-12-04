@@ -1042,7 +1042,7 @@ static str *chunk_message(struct streambuf *b) {
 	int len, to_del, bsize;
 	str *ret = NULL;
 
-	mutex_lock(&b->lock);
+	LOCK(&b->lock);
 
 	for (;;) {
 		if (b->eof)
@@ -1073,7 +1073,6 @@ static str *chunk_message(struct streambuf *b) {
 		break;
 	}
 
-	mutex_unlock(&b->lock);
 	return ret;
 }
 

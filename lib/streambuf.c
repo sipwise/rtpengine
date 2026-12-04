@@ -60,7 +60,7 @@ int streambuf_writeable(struct streambuf *b) {
 	int ret;
 	unsigned int out;
 
-	mutex_lock(&b->lock);
+	LOCK(&b->lock);
 
 	for (;;) {
 		if (!b->buf->len)
@@ -72,10 +72,8 @@ int streambuf_writeable(struct streambuf *b) {
 		if (ret < 0) {
 			if (errno == EINTR)
 				continue;
-			if (errno != EAGAIN && errno != EWOULDBLOCK) {
-				mutex_unlock(&b->lock);
+			if (errno != EAGAIN && errno != EWOULDBLOCK)
 				return -1;
-			}
 			ret = 0;
 		}
 
@@ -90,7 +88,6 @@ int streambuf_writeable(struct streambuf *b) {
 		}
 	}
 
-	mutex_unlock(&b->lock);
 	return 0;
 }
 
@@ -98,7 +95,7 @@ int streambuf_readable(struct streambuf *b) {
 	int ret;
 	char buf[1024];
 
-	mutex_lock(&b->lock);
+	LOCK(&b->lock);
 
 	for (;;) {
 		ret = b->funcs->read(b->fd_ptr, buf, 1024);
@@ -107,7 +104,6 @@ int streambuf_readable(struct streambuf *b) {
 			// don't discard already read data in the buffer
 			b->eof = 1;
 			ret = b->buf->len ? -2 : -1;
-			mutex_unlock(&b->lock);
 			return ret;
 		}
 		if (ret < 0) {
@@ -115,7 +111,6 @@ int streambuf_readable(struct streambuf *b) {
 				continue;
 			if (errno == EAGAIN || errno == EWOULDBLOCK)
 				break;
-			mutex_unlock(&b->lock);
 			return -1;
 		}
 
@@ -123,7 +118,6 @@ int streambuf_readable(struct streambuf *b) {
 		b->active_us = rtpe_now;
 	}
 
-	mutex_unlock(&b->lock);
 	return 0;
 }
 
@@ -133,7 +127,7 @@ char *streambuf_getline(struct streambuf *b) {
 	int len, to_del;
 	char *s = NULL;
 
-	mutex_lock(&b->lock);
+	LOCK(&b->lock);
 
 	for (;;) {
 		if (s) {
@@ -175,7 +169,6 @@ char *streambuf_getline(struct streambuf *b) {
 		break;
 	}
 
-	mutex_unlock(&b->lock);
 	return s;
 }
 
@@ -214,7 +207,7 @@ void streambuf_write(struct streambuf *b, const char *s, unsigned int len) {
 	if (!b)
 		return;
 
-	mutex_lock(&b->lock);
+	LOCK(&b->lock);
 
 	while (len && !rtpe_poller_isblocked(b->poller, b->fd_ptr)) {
 		out = (len > 1024) ? 1024 : len;
@@ -242,6 +235,4 @@ void streambuf_write(struct streambuf *b, const char *s, unsigned int len) {
 		rtpe_poller_error(b->poller, b->fd_ptr);
 	else if (len)
 		g_string_append_len(b->buf, s, len);
-
-	mutex_unlock(&b->lock);
 }
