@@ -27,7 +27,10 @@ static pthread_once_t models_once = PTHREAD_ONCE_INIT;
 
 // {lowPower: false} in Alkove's value encoding: full quality always, so CPU per call is predictable
 // (the default adapts to load, which makes capacity planning impossible with many calls)
-static const uint8_t live_options[] = { 6, 1,0,0,0, 8,0,0,0, 'l','o','w','P','o','w','e','r', 1 };
+// plus {normalize: false}: no loudness levelling, so the call's level isn't changed
+static const uint8_t live_options[] = { 6, 2,0,0,0,
+	8,0,0,0, 'l','o','w','P','o','w','e','r', 1,
+	9,0,0,0, 'n','o','r','m','a','l','i','z','e', 1 };
 
 static void err_log(const char *what, AlkError *err) {
 	ilog(LOG_ERR | LOG_FLAG_LIMIT, "noise-suppress: %s: %.*s", what,
