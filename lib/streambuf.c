@@ -180,6 +180,7 @@ char *streambuf_getline(struct streambuf *b) {
 }
 
 unsigned int streambuf_bufsize(struct streambuf *b) {
+	LOCK(&b->lock);
 	return b->buf->len;
 }
 
