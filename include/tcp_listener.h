@@ -23,6 +23,7 @@ struct streambuf_listener {
 };
 struct streambuf_stream {
 	struct obj obj;
+	mutex_t lock;
 	socket_t sock;
 	struct streambuf_listener *listener;
 	struct streambuf_callback *cb;

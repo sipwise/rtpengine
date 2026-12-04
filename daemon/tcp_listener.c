@@ -105,34 +105,51 @@ static void streambuf_stream_free(struct streambuf_stream *s) {
 	obj_put(s->cb);
 	obj_put_o(s->parent);
 	free(s->addr);
+	mutex_destroy(&s->lock);
 }
 
 static void streambuf_stream_closed(int fd, void *p) {
 	struct streambuf_stream *s = p;
+	bool ret;
 
-	if (s->sock.fd == -1)
-		return;
+	{
+		LOCK(&s->lock);
 
-	if (s->cb->closed_func)
-		s->cb->closed_func(s);
+		if (s->sock.fd == -1)
+			return;
 
-	struct streambuf_listener *l = s->listener;
-	mutex_lock(&l->lock);
-	bool ret = t_hash_table_remove(l->streams, s);
-	mutex_unlock(&l->lock);
-	rtpe_poller_del_item(rtpe_control_poller, s->sock.fd);
-	reset_socket(&s->sock);
+		if (s->cb->closed_func)
+			s->cb->closed_func(s);
+
+		struct streambuf_listener *l = s->listener;
+		mutex_lock(&l->lock);
+		ret = t_hash_table_remove(l->streams, s);
+		mutex_unlock(&l->lock);
+		rtpe_poller_del_item(rtpe_control_poller, s->sock.fd);
+		reset_socket(&s->sock);
+	}
+
 	if (ret)
 		obj_put(s);
 }
 
 static void streambuf_stream_readable(int fd, void *p) {
 	struct streambuf_stream *s = p;
+	int ret;
 
-	int ret = streambuf_readable(s->inbuf);
-	if (ret == -1)
-		goto close;
+	{
+		LOCK(&s->lock);
+
+		if (s->sock.fd == -1)
+			return;
+
+		ret = streambuf_readable(s->inbuf);
+		if (ret == -1)
+			goto close;
+	}
+
 	s->cb->newdata_func(s);
+
 	if (ret == -2)
 		goto close;
 
@@ -146,6 +163,11 @@ close:
 
 static void streambuf_stream_writeable(int fd, void *p) {
 	struct streambuf_stream *s = p;
+
+	LOCK(&s->lock);
+
+	if (s->sock.fd == -1)
+		return;
 
 	if (streambuf_writeable(s->outbuf))
 		streambuf_stream_closed(fd, s);
@@ -168,6 +190,7 @@ static void streambuf_listener_newconn(struct obj *p, socket_t *newsock, char *a
 	s->cb = obj_get(cb);
 	s->parent = obj_get_o(cb->parent);
 	s->addr = strdup(addr);
+	mutex_init(&s->lock);
 
 	ZERO(i);
 	i.u.fd = newsock->fd;
