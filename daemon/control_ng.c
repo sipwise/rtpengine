@@ -923,6 +923,10 @@ int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const endpoi
 		void (*cb)(str *, str *, const endpoint_t *, const endpoint_t *, ng_cb_arg),
 		ng_cb_arg a, struct obj *ref)
 {
+	// catches callbacks firing on already-closed sockets
+	if (!sin->address.family)
+		return -1;
+
 	str data;
 	str_chr_str(&data, buf, ' ');
 	if (!data.s || data.s == buf->s) {
@@ -989,6 +993,10 @@ int control_ng_process_plain(str *data, const endpoint_t *sin, char *addr, const
 INLINE void control_ng_send_generic(str *cookie, str *body, const endpoint_t *sin, const endpoint_t *from,
 		socket_t *ul)
 {
+	// requires that either `ul` is static/read-only, thread-local, or locked by whoever owns it
+	if (ul->fd == -1)
+		return;
+
 	struct iovec iov[3];
 	unsigned int iovlen;
 
