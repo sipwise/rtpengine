@@ -1082,7 +1082,11 @@ static void control_stream_readable(struct streambuf_stream *s) {
 	ilog(LOG_DEBUG, "Got %zu bytes from %s", s->inbuf->buf->len, s->addr);
 	while ((data = chunk_message(s->inbuf))) {
 		ilog(LOG_DEBUG, "Got control ng message from %s", s->addr);
-		control_ng_process(data, &s->sock.remote, s->addr, NULL, control_ng_send, &s->sock, s->parent);
+		{
+			LOCK(&s->lock);
+			control_ng_process(data, &s->sock.remote, s->addr, NULL,
+					control_ng_send, &s->sock, s->parent);
+		}
 		free(data);
 	}
 
