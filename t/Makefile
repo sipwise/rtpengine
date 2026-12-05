@@ -153,7 +153,7 @@ include ../lib/common.Makefile
 TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS += test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
-TESTS += test-sequencer
+TESTS += test-sequencer test-noise-suppress
 ifeq ($(RTPENGINE_EXTENDED_TESTS),1)
 TESTS += test-amr-decode test-amr-encode
 endif
@@ -161,6 +161,7 @@ endif
 TESTS += s3-auth
 
 ADD_CLEAN := tests-preload.so time-fudge-preload.so $(TESTS) aead-decrypt
+ADD_CLEAN += ns-dummy.so ns-badabi.so
 ADD_CLEAN += s3-auth
 
 ifeq ($(with_transcoding),yes)
@@ -730,6 +731,28 @@ test-resample:	test-resample.o \
 	../lib/resample.o \
 	../lib/rescale.o \
 	log.o
+
+test-noise-suppress:	test-noise-suppress.o \
+	ns-dummy.so ns-badabi.so \
+	$(COMMONOBJS) \
+	../daemon/noise_suppress.o \
+	../lib/arena.o \
+	../lib/avc.o \
+	../lib/bencode.o \
+	../lib/cchain.o \
+	../lib/codeclib.o \
+	../lib/dtmflib.o \
+	../lib/mvr2s_x64_avx2.o \
+	../lib/mvr2s_x64_avx512.o \
+	../lib/resample.o \
+	../lib/rescale.o \
+	log.o
+
+ns-dummy.so:	ns-dummy-plugin.c ../noise-suppress/ns_plugin.h
+	$(CC) -fPIC -shared -o $@ $<
+
+ns-badabi.so:	ns-dummy-plugin.c ../noise-suppress/ns_plugin.h
+	$(CC) -fPIC -shared -DBAD_ABI -o $@ $<
 
 test-payload-tracker: test-payload-tracker.o \
 	$(COMMONOBJS) \
