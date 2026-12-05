@@ -2,6 +2,7 @@
 #define _CALL_FLAGS_H_
 
 #include <glib.h>
+#include "noise_suppress.h"
 
 #include "types.h"
 #include "call.h"
@@ -45,7 +46,8 @@ TYPED_GQUEUE(tags, struct ng_tag)
 	X(codec_consume) \
 	X(sdes_order)		/* the order, in which crypto suites are being added to the SDP */ \
 	X(sdes_keys)		/* "SUITE:base64" master key and salt to use for our side, per suite */ \
-	X(sdes_offerer_pref)	/* preferred crypto suites to be selected for the offerer */
+	X(sdes_offerer_pref)	/* preferred crypto suites to be selected for the offerer */ \
+	X(noise_suppress_opt)	/* "key=value" options for the noise suppression module */
 
 #define RTPE_NG_FLAGS_SDP_ATTR_Q_PARAMS \
 	X(generic_attributes)	/* top-level (not part of an m= section) SDP session attributes */ \
@@ -61,6 +63,7 @@ TYPED_GQUEUE(tags, struct ng_tag)
 
 struct sdp_ng_flags {
 	enum ng_opmode opmode;
+	ns_module_t *noise_suppress_module;	// NULL = default module
 	enum message_type message_type;
 	unsigned int code;
 	str call_id;
@@ -272,6 +275,8 @@ RTPE_NG_FLAGS_STR_CASE_HT_PARAMS
 		     allow_no_codec_media:1,
 		     allow_transcoding:1,
 		     force_transcoding:1,
+		     noise_suppress_caller:1,	// clean what the offerer says
+		     noise_suppress_callee:1,	// clean what the answerer says
 		     allow_asymmetric_codecs:1,
 		     early_media:1,
 		     accept_any:1,

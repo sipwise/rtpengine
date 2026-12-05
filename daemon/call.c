@@ -5516,6 +5516,8 @@ void call_media_free(struct call_media *md) {
 }
 
 void __monologue_free(struct call_monologue *m) {
+	g_strfreev(m->ns_choice.opts);
+	g_strfreev(m->ns_choice_peer.opts);
 	t_ptr_array_free(m->medias, true);
 	g_hash_table_destroy(m->associated_tags);
 	t_hash_table_destroy(m->media_ids);

@@ -193,6 +193,7 @@ daemon-tests: \
 	daemon-tests-websocket \
 	daemon-tests-evs \
 	daemon-tests-async-tc \
+	daemon-tests-noise-suppress \
 	daemon-tests-audio-player \
 	daemon-tests-audio-player-play-media \
 	daemon-tests-record-egress-play-media \
@@ -425,6 +426,9 @@ daemon-tests-sdp-orig-replacements:	daemon-test-deps
 
 daemon-tests-moh:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-moh.pl
+
+daemon-tests-noise-suppress:	daemon-test-deps ns-dummy.so
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-noise-suppress.pl
 
 daemon-tests-async-tc:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-async-tc.pl
