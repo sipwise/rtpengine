@@ -32,3 +32,7 @@ aead-decrypt
 s3-auth
 kernel-extmap-filter
 test-sequencer
+ns-dummy.so
+ns-badabi.so
+test-noise-suppress
+test-rnnoise-resample

@@ -21,6 +21,7 @@ static const char *call_ng_flags_list(const ng_parser_t *, parser_arg list,
 		const char *(*item_callback)(const ng_parser_t *, parser_arg, helper_arg),
 		helper_arg);
 static const char *call_ng_flags_esc_str_list(str *s, unsigned int, helper_arg);
+static const char *call_ng_flags_ns_module(str *s, unsigned int, helper_arg);
 
 static str *str_dup_escape(const str *s);
 
@@ -585,6 +586,14 @@ static const char *call_ng_flags_esc_str_list(str *s, unsigned int idx, helper_a
 	t_queue_push_tail(arg.q, s_copy);
 	return NULL;
 }
+static const char *call_ng_flags_ns_module(str *s, unsigned int idx, helper_arg arg) {
+	sdp_ng_flags *out = arg.flags;
+	g_autofree char *name = g_strndup(s->s, s->len);
+	out->noise_suppress_module = noise_suppress_find(name);
+	if (!out->noise_suppress_module)
+		ilog(LOG_WARN, "noise-suppress: module '%s' is not loaded, using the default", name);
+	return NULL;
+}
 /**
  * Stores flags in the given GHashTable.
  */
@@ -708,6 +717,16 @@ const char *call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("allow-transcoding"):
 		case CSH_LOOKUP("allow transcoding"):
 			out->allow_transcoding = true;
+			break;
+		case CSH_LOOKUP("noise-suppress"):
+		case CSH_LOOKUP("noise suppress"):
+			out->noise_suppress_caller = out->noise_suppress_callee = true;
+			break;
+		case CSH_LOOKUP("noise-suppress-caller"):
+			out->noise_suppress_caller = true;
+			break;
+		case CSH_LOOKUP("noise-suppress-callee"):
+			out->noise_suppress_callee = true;
 			break;
 		case CSH_LOOKUP("force-transcoding"):
 		case CSH_LOOKUP("force transcoding"):
@@ -1084,6 +1103,12 @@ const char *call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 				if (call_ng_flags_prefix(s, "sdp-attr-substitute-", call_ng_flags_sdp_attr_helper_subst, out))
 					return NULL;
 			}
+			/* noise suppression */
+			if (call_ng_flags_prefix(s, "noise-suppress-module=", call_ng_flags_ns_module, out))
+				return NULL;
+			if (call_ng_flags_prefix(s, "noise-suppress-opt=", call_ng_flags_esc_str_list,
+						&out->noise_suppress_opt))
+				return NULL;
 #ifdef WITH_TRANSCODING
 			/* transcoding */
 			{
@@ -1715,6 +1740,10 @@ const char *call_ng_main_flags(const ng_parser_t *parser, str *key, parser_arg v
 			return call_ng_flags_str_list(parser, value, ng_el_option, out);
 		case CSH_LOOKUP("extmap"):
 			return parser->dict_iter(parser, value, call_ng_extmap_flags, out);
+		case CSH_LOOKUP("noise-suppress-module"):
+			return call_ng_flags_ns_module(&s, 0, out);
+		case CSH_LOOKUP("noise-suppress-opt"):
+			return call_ng_flags_str_list(parser, value, call_ng_flags_esc_str_list, &out->noise_suppress_opt);
 		case CSH_LOOKUP("file"):
 			out->file = s;
 			break;

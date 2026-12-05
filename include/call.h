@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #include "compat.h"
+#include "noise_suppress.h"
 #include "socket.h"
 #include "media_socket.h"
 #include "recording.h"
@@ -233,6 +234,8 @@ enum {
 #define ML_FLAG_MOH_ZEROCONN			(1LL << 26)
 #define ML_FLAG_FORCE_TRANSCODING		(1LL << 27)
 #define ML_FLAG_BUNDLE				(1LL << 28)
+#define ML_FLAG_NOISE_SUPPRESS			(1LL << 29)	// audio sent to this monologue is cleaned
+#define ML_FLAG_NOISE_SUPPRESS_PEER		(1LL << 30)	// offerer only: audio sent to its answerer is cleaned
 
 /* call_t */
 #define CALL_FLAG_IPV4_OFFER			(1LL << 16)
@@ -618,6 +621,12 @@ TYPED_GPTRARRAY(medias_arr, struct call_media)
  * These lists are mutual.
  * A regular A/B call has two call_monologue objects with each subscribed to the other.
  */
+struct ns_choice {
+	ns_module_t *module;	// NULL = default module
+	char **opts;		// NULL-terminated "key=value", or NULL
+	bool set;
+};
+
 struct call_monologue {
 	call_t			*call;			/* RO */
 	str			call_id;		// RO - in case of merged calls with ID aliases
@@ -686,6 +695,8 @@ struct call_monologue {
 	str moh_file;
 
 	atomic64		ml_flags;
+	struct ns_choice	ns_choice;	// noise suppression for audio sent to this monologue
+	struct ns_choice	ns_choice_peer;	// offerer only: for audio sent to its answerer
 
 	struct call_checkpoint	*checkpoint;
 };

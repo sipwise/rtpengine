@@ -25,6 +25,7 @@
 #endif
 #include "bufferpool.h"
 #include "ng_client.h"
+#include "noise_suppress.h"
 
 struct codec_timer {
 	struct timerthread_obj tt_obj;
@@ -224,6 +225,10 @@ struct codec_ssrc_handler {
 
 	// silence detection
 	silence_event_q silence_events;
+
+	// noise suppression, created on the first frame that needs it
+	struct noise_suppress *ns;
+	bool ns_tried;
 
 	// DTMF audio suppression
 	unsigned long dtmf_start_ts;
@@ -1453,6 +1458,28 @@ static bool codec_update_audio_player_flags(struct call_media *sink, const sdp_n
  * receiver - media / sink - other_media
  * call must be locked in W
  */
+static void ns_choice_set(struct ns_choice *c, const sdp_ng_flags *f) {
+	if (c->set)	// the choice is fixed once made; media threads read it without locking
+		return;
+	c->set = true;
+	c->module = f->noise_suppress_module;
+	if (f->noise_suppress_opt.length) {
+		GPtrArray *o = g_ptr_array_new();
+		for (__auto_type l = f->noise_suppress_opt.head; l; l = l->next)
+			g_ptr_array_add(o, g_strndup(l->data->s, l->data->len));
+		g_ptr_array_add(o, NULL);
+		c->opts = (char **) g_ptr_array_free(o, FALSE);
+	}
+}
+
+static void ns_choice_copy(struct ns_choice *to, const struct ns_choice *from) {
+	if (to->set)
+		return;
+	to->set = true;
+	to->module = from->module;
+	to->opts = g_strdupv(from->opts);
+}
+
 void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 		struct chu_args a)
 {
@@ -1557,6 +1584,38 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 
 	// do we have to force everything through the transcoding engine even if codecs match?
 	bool force_transcoding = do_pcm_dtmf_blocking || do_dtmf_blocking || use_audio_player;
+	// Noise suppression direction. ML_FLAG_NOISE_SUPPRESS lives on the receiving monologue (= the sink).
+	// An offer's sink is the offerer, who hears the callee; the answerer doesn't exist yet, so what
+	// is meant for it is parked on the offerer (_PEER) and applied when the answer shows up (source = offerer).
+	// Only offer/answer have a caller and a callee; subscriptions etc. ignore these flags.
+	// The choice is written before the flag: media threads test the flag, then read the choice.
+	if (a.flags && a.flags->opmode == OP_OFFER) {
+		if (a.flags->noise_suppress_callee) {
+			ns_choice_set(&sink_ml->ns_choice, a.flags);
+			ML_SET(sink_ml, NOISE_SUPPRESS);
+		}
+		if (a.flags->noise_suppress_caller) {
+			ns_choice_set(&sink_ml->ns_choice_peer, a.flags);
+			ML_SET(sink_ml, NOISE_SUPPRESS_PEER);
+		}
+	}
+	else if (a.flags && a.flags->opmode == OP_ANSWER) {
+		if (a.flags->noise_suppress_caller) {
+			ns_choice_set(&source_ml->ns_choice_peer, a.flags);
+			ML_SET(source_ml, NOISE_SUPPRESS_PEER);	// flag given on the answer only
+		}
+		if (a.flags->noise_suppress_callee) {
+			ns_choice_set(&source_ml->ns_choice, a.flags);
+			ML_SET(source_ml, NOISE_SUPPRESS);	// callee's audio goes to the offerer
+		}
+		if (ML_ISSET(source_ml, NOISE_SUPPRESS_PEER)) {
+			ns_choice_copy(&sink_ml->ns_choice, &source_ml->ns_choice_peer);
+			ML_SET(sink_ml, NOISE_SUPPRESS);
+		}
+	}
+	// same codec both sides still has to be decoded, but only if there is a module to do the cleaning
+	if (ML_ISSET(sink_ml, NOISE_SUPPRESS) && (sink_ml->ns_choice.module || noise_suppress_find(NULL)))
+		force_transcoding = true;
 	if ( (a.flags && a.flags->force_transcoding) || ML_ISSET(sink_ml, FORCE_TRANSCODING)) {
 		ilogs(codec, LOG_DEBUG, "Flag force-transcoding exist");
 		force_transcoding = true;
@@ -4608,6 +4667,7 @@ static void __free_ssrc_handler(struct codec_ssrc_handler *ch) {
 	if (ch->dtmf_dsp)
 		dtmf_rx_free(ch->dtmf_dsp);
 	resample_shutdown(&ch->dtmf_resampler);
+	noise_suppress_close(&ch->ns);
 	t_queue_clear_full(&ch->dtmf_events, dtmf_event_free);
 	t_queue_clear_full(&ch->silence_events, silence_event_free);
 	t_queue_clear(&ch->async_jobs);
@@ -4858,6 +4918,20 @@ static int packet_decoded_encode(decoder_t *decoder, AVFrame *frame, void *u1, v
 
 	__dtmf_detect(ch, frame);
 	__silence_detect(ch, frame);
+
+	// after DTMF detection (in-band tones are read before the cleaner can dampen them)
+	if (mp->media_out && ML_ISSET(mp->media_out->monologue, NOISE_SUPPRESS)) {
+		if (!ch->ns_tried) {
+			ch->ns_tried = true;
+			struct ns_choice *c = &mp->media_out->monologue->ns_choice;
+			ns_module_t *mod = c->module ? : noise_suppress_find(NULL);
+			if (!mod)
+				ilog(LOG_ERR | LOG_FLAG_LIMIT, "noise-suppress requested but no module is loaded");
+			else
+				ch->ns = noise_suppress_open(mod, frame->sample_rate, (const char *const *) c->opts);
+		}
+		frame = noise_suppress_frame(ch->ns, frame);
+	}
 
 	// locking deliberately ignored
 	if (mp->media_out)

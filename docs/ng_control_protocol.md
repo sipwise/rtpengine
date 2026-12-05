@@ -1068,6 +1068,18 @@ Spaces in each string may be replaced by hyphens.
     removed media section, that is a media section with a zero port, a dummy
     format list, and further attributes.
 
+* `noise-suppress`, `noise-suppress-caller`, `noise-suppress-callee`
+
+	Clean the audio of the call (both directions, what the offerer says, or what the answerer says)
+	using a noise suppression plugin. Forces the audio through the transcoder. See
+	`docs/noise_suppression.md`.
+
+* `noise-suppress-module=NAME`, `noise-suppress-opt=KEY=VALUE`
+
+	Pick the noise suppression plugin for this call (default: `--noise-suppress-default`) and pass
+	it per-call options. Also accepted as the dictionary keys `noise-suppress-module` (string) and
+	`noise-suppress-opt` (list of `KEY=VALUE` strings).
+
 * `allow transcoding`
 
 	This flag is only useful in commands that provide an explicit answer SDP to *rtpengine*

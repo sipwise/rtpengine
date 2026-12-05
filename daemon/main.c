@@ -49,6 +49,7 @@
 #include "iptables.h"
 #include "statistics.h"
 #include "codeclib.h"
+#include "noise_suppress.h"
 #include "load.h"
 #include "ssllib.h"
 #include "media_player.h"
@@ -953,6 +954,10 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "evs-dtx", 0,0,	G_OPTION_ARG_STRING,	&evs_dtx,		"DTX mechanism to use for EVS","native|CN"},
 		{ "silence-detect",0,0,	G_OPTION_ARG_DOUBLE,	&silence_detect,	"Audio level threshold in percent for silence detection","FLOAT"},
 		{ "cn-payload",0,0,	G_OPTION_ARG_STRING_ARRAY,&cn_payload,		"Comfort noise parameters to replace silence with","INT INT INT ..."},
+		{ "noise-suppress-module-dir",0,0,G_OPTION_ARG_FILENAME,&rtpe_config.noise_suppress_module_dir,"Directory with noise suppression plugins (<name>.so)","DIR"},
+		{ "noise-suppress-modules",0,0,G_OPTION_ARG_STRING_ARRAY,&rtpe_config.noise_suppress_modules,"Noise suppression plugins to load at startup","NAME,NAME,..."},
+		{ "noise-suppress-default",0,0,G_OPTION_ARG_STRING,&rtpe_config.noise_suppress_default,"Plugin used when a call doesn't name one (default: first loaded)","NAME"},
+		{ "noise-suppress-module-opt",0,0,G_OPTION_ARG_STRING_ARRAY,&rtpe_config.noise_suppress_module_opt,"Option passed to a plugin's init","NAME.KEY=VALUE"},
 		{ "player-cache",0,0,	G_OPTION_ARG_NONE,	&rtpe_config.player_cache,"Cache media files for playback in memory",NULL},
 		{ "kernel-player",0,0,	G_OPTION_ARG_INT,	&rtpe_config.kernel_player,"Max number of kernel media player streams","INT"},
 		{ "kernel-player-media",0,0,G_OPTION_ARG_INT,	&rtpe_config.kernel_player_media,"Max number of kernel media files","INT"},
@@ -1794,6 +1799,25 @@ RTPE_CONFIG_CHARPP_PARAMS
 	config_load_free(&rtpe_config.common);
 }
 
+static void noise_suppress_startup(void) {
+	const char *dir = rtpe_config.noise_suppress_module_dir ? : "/usr/lib/rtpengine/noise-suppress";
+	g_autofree char *first = NULL;
+	for (char **e = rtpe_config.noise_suppress_modules; e && *e; e++) {
+		g_auto(GStrv) names = g_strsplit(*e, ",", -1);	// accept both repeated options and comma lists
+		for (char **n = names; *n; n++) {
+			if (!**n)
+				continue;
+			if (noise_suppress_load(dir, *n, rtpe_config.noise_suppress_module_opt))
+				die("Failed to load noise suppression module '%s'", *n);
+			if (!first)
+				first = g_strdup(*n);
+		}
+	}
+	const char *def = rtpe_config.noise_suppress_default ? : first;
+	if (def && noise_suppress_set_default(def))
+		die("Noise suppression default module '%s' is not loaded", def);
+}
+
 static void early_init(void) {
 	socket_init(); // needed for socktype_udp
 	rtpe_bufferpool = bufferpool_new(bufferpool_aligned_alloc, bufferpool_aligned_free);
@@ -1926,6 +1950,7 @@ static void init_everything(charp_ht templates) {
 	codeclib_thread_loop = clib_loop;
 #endif
 	codeclib_init(0);
+	noise_suppress_startup();
 	media_player_init();
 	if (!dtmf_init())
 		die("DTMF init failed, see log");

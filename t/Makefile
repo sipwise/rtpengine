@@ -153,7 +153,7 @@ include ../lib/common.Makefile
 TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS += test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
-TESTS += test-sequencer
+TESTS += test-sequencer test-noise-suppress test-rnnoise-resample
 ifeq ($(RTPENGINE_EXTENDED_TESTS),1)
 TESTS += test-amr-decode test-amr-encode
 endif
@@ -161,6 +161,7 @@ endif
 TESTS += s3-auth
 
 ADD_CLEAN := tests-preload.so time-fudge-preload.so $(TESTS) aead-decrypt
+ADD_CLEAN += ns-dummy.so ns-badabi.so
 ADD_CLEAN += s3-auth
 
 ifeq ($(with_transcoding),yes)
@@ -192,6 +193,8 @@ daemon-tests: \
 	daemon-tests-websocket \
 	daemon-tests-evs \
 	daemon-tests-async-tc \
+	daemon-tests-noise-suppress \
+	daemon-tests-noise-suppress-nomodule \
 	daemon-tests-audio-player \
 	daemon-tests-audio-player-play-media \
 	daemon-tests-record-egress-play-media \
@@ -425,6 +428,12 @@ daemon-tests-sdp-orig-replacements:	daemon-test-deps
 daemon-tests-moh:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-moh.pl
 
+daemon-tests-noise-suppress:	daemon-test-deps ns-dummy.so
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-noise-suppress.pl
+
+daemon-tests-noise-suppress-nomodule:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-noise-suppress-nomodule.pl
+
 daemon-tests-async-tc:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-async-tc.pl
 
@@ -576,6 +585,7 @@ test-stats:	test-stats.o \
 	../daemon/cdr.o \
 	../daemon/cli.strhash.o \
 	../daemon/codec.o \
+	../daemon/noise_suppress.o \
 	../daemon/common.o \
 	../daemon/control_ng_flags_parser.o \
 	../daemon/control_ng.o \
@@ -642,6 +652,7 @@ test-transcode:	test-transcode.o \
 	../daemon/cdr.o \
 	../daemon/cli.strhash.o \
 	../daemon/codec.o \
+	../daemon/noise_suppress.o \
 	../daemon/common.o \
 	../daemon/control_ng_flags_parser.o \
 	../daemon/control_ng.o \
@@ -730,6 +741,31 @@ test-resample:	test-resample.o \
 	../lib/resample.o \
 	../lib/rescale.o \
 	log.o
+
+test-noise-suppress:	test-noise-suppress.o \
+	ns-dummy.so ns-badabi.so \
+	$(COMMONOBJS) \
+	../daemon/noise_suppress.o \
+	../lib/arena.o \
+	../lib/avc.o \
+	../lib/bencode.o \
+	../lib/cchain.o \
+	../lib/codeclib.o \
+	../lib/dtmflib.o \
+	../lib/mvr2s_x64_avx2.o \
+	../lib/mvr2s_x64_avx512.o \
+	../lib/resample.o \
+	../lib/rescale.o \
+	log.o
+
+test-rnnoise-resample:	test-rnnoise-resample.c ../noise-suppress/rnnoise/rnnoise.c rnnoise-stub/rnnoise.h
+	$(CC) -O2 -Wall -Wextra -Irnnoise-stub -o $@ $< -lm
+
+ns-dummy.so:	ns-dummy-plugin.c ../noise-suppress/ns_plugin.h
+	$(CC) -fPIC -shared -o $@ $<
+
+ns-badabi.so:	ns-dummy-plugin.c ../noise-suppress/ns_plugin.h
+	$(CC) -fPIC -shared -DBAD_ABI -o $@ $<
 
 test-payload-tracker: test-payload-tracker.o \
 	$(COMMONOBJS) \
