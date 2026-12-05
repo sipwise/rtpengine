@@ -88,3 +88,52 @@ Build RNNoise as a static library with position-independent code, then the plugi
 
 Install `rnnoise.so` into the module directory and add `rnnoise` to `noise-suppress-modules`. Both plugins can be loaded
 at once; pick one per call with `noise-suppress-module=rnnoise` and set a default with `noise-suppress-default`.
+
+## Benchmarks
+
+Measured on an Intel i7-8565U laptop (4 cores / 8 threads, 1.8 GHz base), PCMU 8 kHz calls through *rtpengine*
+with the caller side cleaned. Real speech was mixed with noise at 10 dB SNR. Your hardware will differ; treat the
+numbers as relative.
+
+### Quality
+
+Voice-frame magnitude-spectrum SNR against the clean reference (sample-wise SNR is not meaningful for neural
+enhancers, which do not preserve phase). "Cut" is the drop in level of the noise-only sections.
+
+| Input (10 dB SNR) | In | RNNoise out | Alkove out |
+|---|---|---|---|
+| voice 1 + three other talkers | 13.2 dB | 7.8 dB, background cut 2.8 dB | 12.3 dB, background cut 0.9 dB |
+| voice 1 + pink noise | 12.6 dB | 13.2 dB, noise cut 46 dB | 8.4 dB (voice gain 0.59), noise cut 67 dB |
+| voice 2 + pink noise | 12.1 dB | 15.0 dB | 14.3 dB |
+
+- Steady noise: both engines remove it; RNNoise preserves the voice better, Alkove cuts harder but attenuates the voice.
+- Background voices: neither removes them without help (RNNoise 3-4 dB, Alkove unenrolled about the same).
+- Alkove with an enrolled voiceprint cuts babble by about 10 dB while keeping the target voice, but costs about
+  2 cores per call, and in testing it occasionally silenced a clean single-speaker stream.
+- Output quality is identical across all concurrent calls of the same input (minimum equals mean): load shows up
+  as latency and packet loss, never as degraded audio.
+- Plugin latency: RNNoise about 23 ms, Alkove about 40 ms.
+
+### Capacity
+
+`rtpengine` pinned with `taskset`, real-time calls of 23 s, rotating over the three inputs above. A call count is
+"handled" when loss is 0 and p99 latency stays under about 60 ms.
+
+| Module | 1 CPU | 2 CPUs |
+|---|---|---|
+| RNNoise | 14 calls (p99 46 ms); 16 queue (p99 344 ms) | 24 calls (p99 29 ms); 28 queue (p99 568 ms) |
+| Alkove | 2 calls (p99 30 ms); 3 lose packets | 6 calls (p99 39 ms); 8 queue (p99 177 ms) |
+
+CPU cost per call: RNNoise about 4-5% of a core, Alkove about 14-20%. Past the limit calls first queue (latency
+in seconds) and then drop packets, e.g. RNNoise on 1 CPU lost 17% at 24 calls. Alkove with an enrolled voice was
+not benchmarked here. A "CPU" above is one hardware thread with its sibling idle.
+
+### Choosing a module
+
+| | RNNoise | Alkove |
+|---|---|---|
+| Steady noise (fans, hiss) | very good | very good, may dim the voice |
+| Background talkers | poor | poor unenrolled, good enrolled |
+| Cost per call | ~5% of a core | ~15-20% (2 cores enrolled) |
+| Calls per CPU | ~12-14 | ~2-3 |
+| Dependencies | static libRNNoise | Alkove Rust library and models |
