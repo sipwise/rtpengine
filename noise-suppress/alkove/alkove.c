@@ -18,7 +18,7 @@ struct inst {
 };
 
 static const AlkModel *focus, *cue;
-// enrolled voice: global (init) or per call (open); print = float32 LE voiceprint, sample = 16 kHz s16 LE mono
+// enrolled voice, loaded once in init(); print = float32 LE voiceprint, sample = 16 kHz s16 LE mono
 struct voice {
 	float *print, *sample;
 	size_t print_n, sample_n;
@@ -83,12 +83,6 @@ static const AlkModel *model_load(const char *file) {
 	return m;
 }
 
-static void voice_free(struct voice *v) {
-	free(v->print);
-	free(v->sample);
-	*v = (struct voice) {0};
-}
-
 // both paths or neither; returns 0 on success (incl. nothing requested)
 static int voice_load(struct voice *v, const char *print_path, const char *sample_path) {
 	*v = (struct voice) {0};
@@ -126,22 +120,17 @@ static int p_init(const char *const *kv) {
 }
 
 static void *p_open(int rate, const char *const *kv) {
+	(void) kv;
 	if (!focus || !cue || rate <= 0)
 		return NULL;
 
-	struct voice own = {0}, *voice = &global_voice;
-	const char *pp = kv_get(kv, "print"), *sp = kv_get(kv, "sample");
-	if (pp || sp) {
-		if (voice_load(&own, pp, sp))
-			return NULL;
-		voice = &own;
-	}
+	// the enrolled voice is global and loaded in init(): no file I/O on the media thread
+	const struct voice *voice = &global_voice;
 
 	AlkError err = {0};
 	AlkLive *live = alk_live_new(focus, cue, NULL, rate, live_options, sizeof(live_options), &err);
 	if (!live) {
 		err_log("alk_live_new", &err);
-		voice_free(&own);
 		return NULL;
 	}
 	if (voice->print) {
@@ -151,7 +140,6 @@ static void *p_open(int rate, const char *const *kv) {
 		else if (!alk_live_set_sample(live, voice->sample, voice->sample_n, &err) && err.kind)
 			err_log("alk_live_set_sample", &err);
 	}
-	voice_free(&own);
 
 	struct inst *i = calloc(1, sizeof(*i));
 	i->live = live;
@@ -220,7 +208,8 @@ static void p_close(void *inst) {
 	free(i);
 }
 
-static const char *const opts[] = { "print", "sample", NULL };
+// no per-call options: anything that needs file I/O must happen in init(), open() runs on the media thread
+static const char *const opts[] = { NULL };
 
 const struct ns_module_v1 ns_module_v1 = {
 	.abi_version = NS_ABI_V1,

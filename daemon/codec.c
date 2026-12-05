@@ -1611,8 +1611,9 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 			ns_choice_copy(&sink_ml->ns_choice, &source_ml->ns_choice_peer);
 		}
 	}
-	if (ML_ISSET(sink_ml, NOISE_SUPPRESS))
-		force_transcoding = true; // same codec both sides still has to be decoded
+	// same codec both sides still has to be decoded, but only if there is a module to do the cleaning
+	if (ML_ISSET(sink_ml, NOISE_SUPPRESS) && (sink_ml->ns_choice.module || noise_suppress_find(NULL)))
+		force_transcoding = true;
 	if ( (a.flags && a.flags->force_transcoding) || ML_ISSET(sink_ml, FORCE_TRANSCODING)) {
 		ilogs(codec, LOG_DEBUG, "Flag force-transcoding exist");
 		force_transcoding = true;

@@ -65,7 +65,10 @@ Install `alkove.so` into the module directory and put the models `alkove-focus-1
 | Where | Key | Meaning |
 |---|---|---|
 | module-opt | `models` | Model directory (default `/etc/rtpengine/alkove`) |
-| module-opt / per-call | `print` | Enrolled voiceprint: 192 float32 LE values |
-| module-opt / per-call | `sample` | A few seconds of the same voice, 16 kHz s16 LE mono. `print` and `sample` go together |
+| module-opt | `print` | Enrolled voiceprint: 192 float32 LE values |
+| module-opt | `sample` | A few seconds of the same voice, 16 kHz s16 LE mono. `print` and `sample` go together |
+
+The enrolled voice is global and read once at startup; the plugin has no per-call options, because
+`open` runs on the media thread and must not do file I/O.
 
 Alkove runs at full quality with loudness normalisation off, so the call's level is not changed.

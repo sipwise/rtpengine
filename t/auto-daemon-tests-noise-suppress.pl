@@ -21,7 +21,7 @@ my $halved = "\xaa" x 160;
 my ($sock_a, $sock_b, $port_a, $port_b);
 
 sub call_with {
-	my ($name, $a_port, $b_port, $flags) = @_;
+	my ($name, $a_port, $b_port, $flags, $aflags) = @_;
 	($sock_a, $sock_b) = new_call([qw(198.51.100.43), $a_port], [qw(198.51.100.43), $b_port]);
 
 	($port_a) = offer($name, $flags, <<SDP);
@@ -44,7 +44,7 @@ a=sendrecv
 a=rtcp:PORT
 SDP
 
-	($port_b) = answer($name, { }, <<SDP);
+	($port_b) = answer($name, $aflags // { }, <<SDP);
 v=0
 o=- 1545997027 1 IN IP4 172.17.0.2
 s=tester
@@ -84,5 +84,25 @@ snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
 rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $halved));
 snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
 rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $in));
+
+# flags given on the answer only
+call_with('callee, on the answer', 6012, 6014, { }, { flags => ['noise-suppress-callee'], 'noise-suppress-module' => 'ns-dummy' });
+snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
+rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $halved));
+snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
+rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $in));
+
+call_with('caller, on the answer', 6016, 6018, { }, { flags => ['noise-suppress-caller'] });
+snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
+rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $halved));
+snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
+rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $in));
+
+# plain flag: both directions
+call_with('both directions', 6020, 6022, { flags => ['noise-suppress'] });
+snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
+rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $halved));
+snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
+rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $halved));
 
 done_testing();
