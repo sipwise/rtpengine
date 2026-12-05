@@ -23,6 +23,10 @@ struct noise_suppress {
 };
 
 static const AlkModel *focus, *cue;
+// optional enrolled caller voice (ponytail: one voice for every call, loaded from files; per-call enrolment later):
+// ALKOVE_PRINT = 192 float32 (LE) voiceprint, ALKOVE_SAMPLE = a few seconds of the voice, 16 kHz s16 (LE) mono
+static float *enr_print, *enr_sample;
+static size_t enr_print_n, enr_sample_n;
 static pthread_once_t models_once = PTHREAD_ONCE_INIT;
 
 // {lowPower: false} in Alkove's value encoding: full quality always, so CPU per call is predictable
@@ -63,6 +67,24 @@ static void models_init(void) {
 	cue = model_load(dir, "alkove-cue-1.alk");
 	if (focus && cue)
 		ilog(LOG_INFO, "noise-suppress: Alkove models loaded from '%s'", dir);
+
+	const char *pf = getenv("ALKOVE_PRINT"), *sf = getenv("ALKOVE_SAMPLE");
+	g_autofree char *pd = NULL, *sd = NULL;
+	gsize pl = 0, sl = 0;
+	if (pf && sf && g_file_get_contents(pf, &pd, &pl, NULL) && g_file_get_contents(sf, &sd, &sl, NULL)
+			&& pl >= sizeof(float) && sl >= sizeof(int16_t)) {
+		enr_print_n = pl / sizeof(float);
+		enr_print = g_malloc(enr_print_n * sizeof(float));
+		memcpy(enr_print, pd, enr_print_n * sizeof(float));
+		enr_sample_n = sl / sizeof(int16_t);
+		enr_sample = g_new(float, enr_sample_n);
+		for (size_t i = 0; i < enr_sample_n; i++)
+			enr_sample[i] = ((const int16_t *) sd)[i] / 32768.0f;
+		ilog(LOG_INFO, "noise-suppress: enrolled voice loaded (%zu print values, %.1f s sample)",
+				enr_print_n, enr_sample_n / 16000.0);
+	}
+	else if (pf || sf)
+		ilog(LOG_ERR, "noise-suppress: need both ALKOVE_PRINT and ALKOVE_SAMPLE (readable), voice not enrolled");
 }
 
 struct noise_suppress *noise_suppress_new(int clockrate) {
@@ -75,6 +97,13 @@ struct noise_suppress *noise_suppress_new(int clockrate) {
 	if (!live) {
 		err_log("alk_live_new", &err);
 		return NULL;
+	}
+	if (enr_print) {
+		alk_live_set_print(live, enr_print, enr_print_n, &err);
+		if (err.kind)
+			err_log("alk_live_set_print", &err);
+		else if (!alk_live_set_sample(live, enr_sample, enr_sample_n, &err) && err.kind)
+			err_log("alk_live_set_sample", &err);
 	}
 	struct noise_suppress *ns = g_new0(struct noise_suppress, 1);
 	ns->live = live;
