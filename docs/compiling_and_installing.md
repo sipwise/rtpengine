@@ -76,7 +76,7 @@ test suite.
 	- *libcurl* version 3.x or 4.x
 	- *libevent* version 2.x
 	- *libpcap*
-	- *libsystemd*
+	- *libsystemd* (optional, for startup notification to systemd via `sd_notify`)
 	- *spandsp*
 	- *MySQL* or *MariaDB* client library (optional for media playback and call recording daemon)
 	- *libiptc* library for iptables management (optional)
@@ -89,6 +89,10 @@ test suite.
 
 	The `Makefile` contains a few Debian-specific flags, which may have to removed for compilation to
 	be successful. This will not affect operation in any way.
+
+	Without *libsystemd* the daemon builds and runs normally, but it does not notify systemd when it
+	has started. The provided unit files use `Type=notify`, so in that case change them to
+	`Type=simple`, otherwise systemd keeps waiting for the notification until the start times out.
 
 	The transcoding feature can be excluded via a switch in the `Makefile`, making it
 	unnecessary to have the *ffmpeg* libraries installed. The name of the `make` switch and
