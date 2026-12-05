@@ -155,6 +155,8 @@ enum endpoint_learning {
 
 #define RTPE_CONFIG_CHARP_PARAMS \
 	X(b2b_url) \
+	X(noise_suppress_module_dir) \
+	X(noise_suppress_default) \
 	X(redis_auth) \
 	X(redis_write_auth) \
 	X(redis_subscribe_auth) \
@@ -222,6 +224,8 @@ enum endpoint_learning {
 	X(vsc_start_pause_resume_rec)
 
 #define RTPE_CONFIG_CHARPP_PARAMS \
+	X(noise_suppress_modules) \
+	X(noise_suppress_module_opt) \
 	X(http_ifs) \
 	X(https_ifs) \
 	X(preload_media_files) \
