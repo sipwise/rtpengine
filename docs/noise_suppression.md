@@ -49,62 +49,247 @@ A plugin that fails to load or initialise is a fatal startup error.
 The module and options are chosen the first time a direction is enabled on a call and then stay fixed.
 If no plugin is loaded the call continues unmodified and an error is logged.
 
-## Writing a plugin
+## Quick start (RNNoise)
 
-A plugin includes `noise-suppress/ns_plugin.h` and exports one symbol, `ns_module_v1`
-(`struct ns_module_v1`, ABI version `NS_ABI_V1`):
+```bash
+# 1. rtpengine with transcoding
+make with_transcoding=yes     # in the daemon/ directory
 
-- `name` — must match the file name (`alkove` for `alkove.so`).
-- `opts` — NULL-terminated list of per-call option keys the plugin understands.
-- `init(kv, log)` — once at load with the plugin's `noise-suppress-module-opt` entries as `key=value`, and
-  rtpengine's logger (`log(level, fmt, ...)`, syslog levels); keep `log` for errors later on. Return 0 on success.
-- `open(rate, kv)` — one instance per audio stream, with the per-call `noise-suppress-opt` entries;
-  return NULL to leave that stream untouched.
-- `process(inst, pcm, n)` — clean `n` mono 16-bit samples in place. Samples out must equal samples in; buffer
-  internally if the engine has latency (emit silence until it has filled).
-- `close(inst)`.
+# 2. the plugin (see "Installing RNNoise" for the library)
+make -C noise-suppress/rnnoise RNNOISE_DIR=$HOME/rnnoise
+sudo install -D rnnoise.so /usr/lib/rtpengine/noise-suppress/rnnoise.so   # run from noise-suppress/rnnoise
 
-`process` runs on the media thread of the stream, one instance per stream, and must not block. A plugin must
-not link FFmpeg or *rtpengine* internals; the core converts to and from the decoder's frame format. A version
-mismatch is rejected at load time. See `noise-suppress/alkove/alkove.c` for a complete example and
-`t/ns-dummy-plugin.c` for the smallest one.
+# 3. start rtpengine with it loaded
+rtpengine --config-file=/etc/rtpengine/rtpengine.conf --noise-suppress-modules=rnnoise
+```
 
-## Alkove plugin
+Then send `noise-suppress-callee` in the `flags` list of the `offer`/`answer` (see [Using it in calls](#using-it-in-calls)).
 
-Build the Alkove C library with unwinding panics (the release profile aborts, which would kill *rtpengine*),
-then the plugin:
+## Installation
 
-    cd $ALKOVE_DIR && cargo build --profile python -p alkove-ios
-    make -C noise-suppress/alkove ALKOVE_DIR=$ALKOVE_DIR
+### Prerequisites
 
-Install `alkove.so` into the module directory and put the models `alkove-focus-1.alk` and
-`alkove-cue-1.alk` into the directory given by the `models` option. Plugin options:
+- *rtpengine* built with transcoding (`with_transcoding=yes`, needs FFmpeg development libraries). Without it the
+  options exist but noise suppression does nothing.
+- A C compiler and `make` for the plugins. Plugins are built outside the *rtpengine* build and only need
+  `noise-suppress/ns_plugin.h`.
+- Plugin directory, readable by the user *rtpengine* runs as: `/usr/lib/rtpengine/noise-suppress` by default
+  (change it with `noise-suppress-module-dir`).
 
-| Where | Key | Meaning |
-|---|---|---|
-| module-opt | `models` | Model directory (default `/etc/rtpengine/alkove`) |
-| module-opt | `print` | Enrolled voiceprint: 192 float32 LE values |
-| module-opt | `sample` | A few seconds of the same voice, 16 kHz s16 LE mono. `print` and `sample` go together |
+```bash
+sudo mkdir -p /usr/lib/rtpengine/noise-suppress
+```
 
-The enrolled voice is global and read once at startup; the plugin has no per-call options, because
-`open` runs on the media thread and must not do file I/O.
+### Installing RNNoise
 
-Alkove runs at full quality with loudness normalisation off, so the call's level is not changed.
+RNNoise is built as a static, position-independent library and linked into `rnnoise.so`, so nothing else has to
+be installed on the target host. It needs no models or options.
 
-## RNNoise plugin
+```bash
+git clone https://github.com/xiph/rnnoise.git $HOME/rnnoise
+cd $HOME/rnnoise
+./autogen.sh        # downloads the model on first run; needs autoconf, automake, libtool, curl
+./configure --enable-static --disable-shared CFLAGS="-O3 -fPIC"
+make
 
-[RNNoise](https://github.com/xiph/rnnoise) is a small recurrent-network denoiser. It is far cheaper than Alkove
-(about 1 ms per 20 ms frame, roughly 5% of a core per call) but it is designed for steady background noise,
-not other people talking, and it works only on 48 kHz audio: the plugin resamples the call's audio (8 kHz, 16 kHz,
-or any rate that divides 48000) up and back down with a small windowed-sinc filter. It has no options.
+cd /path/to/rtpengine
+make -C noise-suppress/rnnoise RNNOISE_DIR=$HOME/rnnoise
+sudo install noise-suppress/rnnoise/rnnoise.so /usr/lib/rtpengine/noise-suppress/
+```
 
-Build RNNoise as a static library with position-independent code, then the plugin:
+RNNoise works at 48 kHz. The plugin resamples 8 kHz, 16 kHz or any rate dividing 48000, so it works for
+G.711, G.722 and Opus streams alike. A stream at any other rate is left untouched.
 
-    cd $RNNOISE_DIR && ./autogen.sh && ./configure --enable-static --disable-shared CFLAGS="-O3 -fPIC" && make
-    make -C noise-suppress/rnnoise RNNOISE_DIR=$RNNOISE_DIR
+### Installing Alkove
 
-Install `rnnoise.so` into the module directory and add `rnnoise` to `noise-suppress-modules`. Both plugins can be loaded
-at once; pick one per call with `noise-suppress-module=rnnoise` and set a default with `noise-suppress-default`.
+Alkove is a Rust library with a C interface. Build it with the `python` profile, which keeps panics unwinding;
+the release profile aborts and a panic would then kill *rtpengine*.
+
+```bash
+cd $ALKOVE_DIR
+cargo build --profile python -p alkove-ios        # produces target/python/libalkove.a
+
+cd /path/to/rtpengine
+make -C noise-suppress/alkove ALKOVE_DIR=$ALKOVE_DIR
+sudo install noise-suppress/alkove/alkove.so /usr/lib/rtpengine/noise-suppress/
+
+sudo mkdir -p /etc/rtpengine/alkove
+sudo cp alkove-focus-1.alk alkove-cue-1.alk /etc/rtpengine/alkove/
+```
+
+`alkove-focus-1.alk` and `alkove-cue-1.alk` are the models; they live in the directory named by the `models`
+option (default `/etc/rtpengine/alkove`). Alkove is far heavier than RNNoise (see [Benchmarks](#benchmarks)), so
+size the host accordingly.
+
+**Enrolling a voice (optional).** Without enrolment Alkove removes noise in general. With an enrolled voice it
+keeps that speaker and suppresses everyone else, which is the only mode that deals with background talkers.
+Enrolment needs two files made from a few seconds of clean speech from the person:
+
+```bash
+# 16 kHz, signed 16-bit little-endian, mono
+ffmpeg -i enrol.wav -ar 16000 -ac 1 -f s16le /etc/rtpengine/alkove/sample.raw
+# print.bin: 192 float32 little-endian values (the voiceprint), computed from the same audio by Alkove's timbre model
+```
+
+Use a clean recording of one speaker: a sample with another voice in it enrols the wrong person. The voice is
+global (one speaker for all Alkove calls) and read once at startup, so restart *rtpengine* to change it.
+
+### Running *rtpengine* with the modules
+
+Add the options to the `[rtpengine]` section of `/etc/rtpengine/rtpengine.conf`, or pass them on the command line
+(`--noise-suppress-modules=...`):
+
+```ini
+noise-suppress-module-dir = /usr/lib/rtpengine/noise-suppress
+noise-suppress-modules    = rnnoise,alkove
+noise-suppress-default    = rnnoise
+noise-suppress-module-opt = alkove.models=/etc/rtpengine/alkove
+# only with an enrolled voice:
+# noise-suppress-module-opt = alkove.print=/etc/rtpengine/alkove/print.bin
+# noise-suppress-module-opt = alkove.sample=/etc/rtpengine/alkove/sample.raw
+```
+
+Restart *rtpengine*. Every listed plugin is loaded at startup, and any failure (missing file, ABI mismatch,
+failing `init`, unreadable models) stops *rtpengine* with an error, so a misconfiguration is seen immediately
+rather than on the first call. Load only the plugins you use: each one costs memory.
+
+## Using it in calls
+
+Noise suppression is requested per call through the ng control protocol; nothing happens unless a flag asks
+for it. Add flags to the `flags` list of an `offer` or `answer`:
+
+```json
+{
+  "command": "offer",
+  "call-id": "abc123",
+  "from-tag": "tag-a",
+  "sdp": "...",
+  "flags": ["noise-suppress-caller", "noise-suppress-module=rnnoise"]
+}
+```
+
+| Goal | Flags |
+|---|---|
+| Clean the offerer's audio with the default plugin | `noise-suppress-caller` |
+| Clean the answerer's audio | `noise-suppress-callee` |
+| Clean both directions | `noise-suppress` |
+| Use a specific plugin | add `noise-suppress-module=alkove` |
+| Pass a per-call plugin option | add `noise-suppress-opt=KEY=VALUE` (only keys the plugin lists in `opts`) |
+
+Things to know:
+
+- **Direction** is about who is speaking: `noise-suppress-caller` cleans what the caller sends, before it
+  reaches the callee.
+- **Transcoding is forced** for the cleaned direction, even when both sides use the same codec, because the audio
+  has to be decoded, processed and re-encoded. Expect some extra delay (RNNoise about 23 ms, Alkove about 40 ms) and
+  CPU use. Budget per [Benchmarks](#benchmarks).
+- **First wins**: the plugin and options are fixed the first time a direction is enabled on the call. A later
+  `answer`, re-INVITE or `offer` cannot switch plugin mid-call.
+- **Fallbacks**: an unknown `noise-suppress-module` uses the default plugin and logs a warning; if no plugin is
+  loaded the call carries on unmodified and an error is logged; an unsupported option key is ignored with a warning.
+- The flags can also be sent as the dictionary keys `noise-suppress-module` (string) and `noise-suppress-opt`
+  (list of `KEY=VALUE` strings). See [ng_control_protocol.md](ng_control_protocol.md).
+
+**Choosing a plugin:** RNNoise for steady noise at scale (about 12-14 calls per CPU); Alkove with an enrolled voice
+when background talkers matter and capacity is not a concern (about 2-3 calls per CPU, 2 cores for an enrolled call).
+
+**Checking it works:** make a test call with one of the flags and listen to the far side; the cleaned direction
+is audibly quieter in the pauses. Look in the *rtpengine* log for plugin warnings.
+
+## Adding a new noise suppression module
+
+A module is one shared object `<name>.so` that exports one struct. The core is generic, so adding an engine
+needs **no changes to *rtpengine* itself**: write it, build it, add the name to `noise-suppress-modules`.
+
+### 1. The interface
+
+`noise-suppress/ns_plugin.h` is the whole contract. The plugin exports
+`const struct ns_module_v1 ns_module_v1` (ABI version `NS_ABI_V1`):
+
+| Field | Meaning |
+|---|---|
+| `abi_version` | Must be `NS_ABI_V1`; any other value is rejected at load |
+| `name` | Must equal the file name without `.so` |
+| `opts` | NULL-terminated list of per-call option keys the plugin accepts (may be NULL) |
+| `init(kv, log)` | Once at load, from `noise-suppress-module-opt` (`key=value` strings, NULL-terminated), plus rtpengine's logger `log(level, fmt, ...)` using syslog levels. Keep `log` for later errors. Return 0 on success, non-zero aborts startup. May be NULL |
+| `open(rate, kv)` | One instance per audio stream, with the call's `noise-suppress-opt` entries. Return a handle, or NULL to leave this stream untouched |
+| `process(inst, pcm, n)` | Clean `n` mono 16-bit samples **in place** |
+| `close(inst)` | Free the instance |
+
+Rules for `process`:
+
+- It runs on the stream's media thread, in real time, one instance per stream. It must **not block**: no file or
+  network I/O, no waiting for locks held elsewhere, no large allocations. Do I/O in `init`, not in `open`.
+- Samples out **must equal** samples in. If the engine works in fixed frames or has look-ahead, buffer
+  internally and output silence until the buffer is filled (Alkove does this; RNNoise's resampler too).
+- Input is mono signed 16-bit at the rate given to `open` (the core converts to and from the decoder's frame
+  format). Return NULL from `open` for rates you cannot handle.
+- Do not link FFmpeg or any *rtpengine* internals. A plugin is a self-contained library plus `ns_plugin.h`.
+- Never call `exit()` or let a panic or exception cross the boundary; that takes down *rtpengine*.
+
+### 2. A minimal plugin
+
+This is the smallest working plugin (a gain stage; compare `t/ns-dummy-plugin.c`). Copy it as a starting point:
+
+```c
+#include "ns_plugin.h"      // from rtpengine's noise-suppress/
+#include <stdlib.h>
+
+static const char *const opts[] = { "gain", NULL };      // per-call option keys
+
+static void *m_open(int rate, const char *const *kv) {
+	return malloc(1);                                     // per-stream state goes here
+}
+static void m_process(void *inst, int16_t *pcm, size_t n) {
+	for (size_t i = 0; i < n; i++)
+		pcm[i] /= 2;                                  // your engine runs here
+}
+static void m_close(void *inst) { free(inst); }
+
+const struct ns_module_v1 ns_module_v1 = {
+	.abi_version = NS_ABI_V1,
+	.name = "mymodule",                                   // = mymodule.so
+	.opts = opts,
+	.open = m_open,
+	.process = m_process,
+	.close = m_close,
+};
+```
+
+Add `init` when the engine needs one-time setup (loading a model, reading `key=value` options, keeping the
+logger). Parse `kv` with a small helper that looks for `key=` prefixes. For a real example with models and options
+read `noise-suppress/alkove/alkove.c`, and `noise-suppress/rnnoise/rnnoise.c` for one that resamples to a
+fixed internal rate.
+
+### 3. Build and install
+
+Compile with `-fPIC -shared`, linking third-party engines **statically** where you can so the target host needs
+no extra libraries:
+
+```bash
+cc -O2 -Wall -Wextra -fPIC -shared -I/path/to/rtpengine/noise-suppress \
+   -o mymodule.so mymodule.c /path/to/libengine.a -lm
+sudo install mymodule.so /usr/lib/rtpengine/noise-suppress/
+```
+
+For a repository module follow the existing layout: `noise-suppress/<name>/<name>.c`, a `Makefile` with
+`<NAME>_DIR ?=` pointing at the engine's source, a `.gitignore` for `<name>.so`, and a section in this document.
+
+### 4. Enable and test
+
+1. Add the name to `noise-suppress-modules` (and `noise-suppress-default` if wanted); pass options as
+   `noise-suppress-module-opt = mymodule.key=value`. Restart *rtpengine*; an ABI or name mismatch aborts startup
+   with a clear error.
+2. Make a call with `noise-suppress-module=mymodule` and the direction flag you want.
+3. Automated check: copy `t/ns-dummy-plugin.c` and `t/auto-daemon-tests-noise-suppress.pl` to build a test
+   plugin and drive it through a real call. Run the whole suite with `make -C t all-tests`.
+4. Measure before you ship: run N real-time calls pinned to one CPU (see [Benchmarks](#benchmarks)) and note the
+   call count at which p99 latency passes about 60 ms.
+
+### Compatibility
+
+The loader checks `abi_version` and refuses a plugin built for a different ABI at startup instead of crashing on
+the first call. Rebuild plugins against the `ns_plugin.h` of the *rtpengine* version they run with.
 
 ## Benchmarks
 
