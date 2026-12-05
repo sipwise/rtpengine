@@ -123,16 +123,26 @@ size the host accordingly.
 
 **Enrolling a voice (optional).** Without enrolment Alkove removes noise in general. With an enrolled voice it
 keeps that speaker and suppresses everyone else, which is the only mode that deals with background talkers.
-Enrolment needs two files made from a few seconds of clean speech from the person:
+Enrolment needs two files made from a few seconds (about 10-12 s works well) of clean speech from one person:
 
 ```bash
-# 16 kHz, signed 16-bit little-endian, mono
-ffmpeg -i enrol.wav -ar 16000 -ac 1 -f s16le /etc/rtpengine/alkove/sample.raw
-# print.bin: 192 float32 little-endian values (the voiceprint), computed from the same audio by Alkove's timbre model
+# 1. the sample the plugin keeps: 16 kHz, signed 16-bit little-endian, mono, one speaker only
+ffmpeg -i recording.wav -ss 30 -t 12 -ac 1 -ar 16000 -f s16le sample.raw
+
+# 2. the voiceprint: build the helper once, then run it on the sample
+make -C noise-suppress/alkove ALKOVE_DIR=$ALKOVE_DIR enroll
+noise-suppress/alkove/enroll alkove-timbre-1.alk sample.raw print.bin     # "wrote 192 floats to print.bin"
+
+sudo cp sample.raw print.bin /etc/rtpengine/alkove/
 ```
 
-Use a clean recording of one speaker: a sample with another voice in it enrols the wrong person. The voice is
-global (one speaker for all Alkove calls) and read once at startup, so restart *rtpengine* to change it.
+`alkove-timbre-1.alk` is a third Alkove model, used only by this helper (the daemon does not load it); Alkove
+downloads it to `~/.cache/alkove/<hash>/`. `print.bin` is 768 bytes, 192 float32 values, and is tied to that
+model version. Then set `alkove.print` and `alkove.sample` as shown below.
+
+Use a clean recording of one speaker: a sample with another voice in it enrols the wrong person, and the
+helper cannot tell (a quick check is to run the helper on two parts of the file and compare the prints). The
+voice is global (one speaker for all Alkove calls) and read once at startup, so restart *rtpengine* to change it.
 
 ### Running *rtpengine* with the modules
 

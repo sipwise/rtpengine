@@ -24,7 +24,10 @@ alkove.so: alkove.c ../ns_plugin.h $(ALKOVE_LIB)
 	$(CC) -g -O2 -Wall -Wextra -fPIC -shared -I$(ALKOVE_DIR)/ios/ffi/include -o $@ alkove.c \
 		$(ALKOVE_LIB) -lm -ldl -lpthread
 
+enroll: enroll.c $(ALKOVE_LIB)
+	$(CC) -g -O2 -Wall -Wextra -I$(ALKOVE_DIR)/ios/ffi/include -o $@ enroll.c $(ALKOVE_LIB) -lm -ldl -lpthread
+
 clean:
-	rm -f alkove.so
+	rm -f alkove.so enroll
 
 .PHONY: clean
