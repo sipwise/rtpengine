@@ -4,6 +4,7 @@
 
 #include <dlfcn.h>
 #include <string.h>
+#include <stdarg.h>
 #include <glib.h>
 #include "log_d.h"
 #include "codeclib.h"
@@ -18,12 +19,19 @@ struct ns_module {
 struct noise_suppress {
 	const struct ns_module_v1 *m;
 	void *inst;
-	int rate;
 	resample_t to_s16, from_s16;
 };
 
 static GHashTable *modules;	// name -> ns_module_t *
 static ns_module_t *default_module;
+
+static void ns_log(int level, const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	g_autofree char *msg = g_strdup_vprintf(fmt, ap);
+	va_end(ap);
+	ilog(level | LOG_FLAG_LIMIT, "noise-suppress plugin: %s", msg);
+}
 
 int noise_suppress_load(const char *dir, const char *name, char *const *module_opts) {
 	if (!modules)
@@ -58,7 +66,7 @@ int noise_suppress_load(const char *dir, const char *name, char *const *module_o
 			if (!strncmp(*o, name, nl) && (*o)[nl] == '.')
 				g_ptr_array_add(kv, *o + nl + 1);
 		g_ptr_array_add(kv, NULL);
-		int ret = m->init((const char *const *) kv->pdata);
+		int ret = m->init((const char *const *) kv->pdata, ns_log);
 		g_ptr_array_free(kv, TRUE);
 		if (ret) {
 			ilog(LOG_ERR, "noise-suppress: init of module '%s' failed (%i)", name, ret);
@@ -114,7 +122,6 @@ struct noise_suppress *noise_suppress_open(ns_module_t *mod, int rate, const cha
 	struct noise_suppress *ns = g_new0(struct noise_suppress, 1);
 	ns->m = mod->m;
 	ns->inst = inst;
-	ns->rate = rate;
 	return ns;
 }
 
@@ -135,6 +142,9 @@ AVFrame *noise_suppress_frame(struct noise_suppress *ns, AVFrame *frame) {
 		}
 	}
 
+	// cleaned in place: the decoder may still share the buffer
+	if (direct && av_frame_make_writable(frame) < 0)
+		return frame;
 	ns->m->process(ns->inst, (int16_t *) s16->extended_data[0], s16->nb_samples);
 	if (direct)
 		return frame;

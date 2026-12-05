@@ -39,7 +39,8 @@ A plugin includes `noise-suppress/ns_plugin.h` and exports one symbol, `ns_modul
 
 - `name` — must match the file name (`alkove` for `alkove.so`).
 - `opts` — NULL-terminated list of per-call option keys the plugin understands.
-- `init(kv)` — once at load with the plugin's `noise-suppress-module-opt` entries as `key=value`; return 0 on success.
+- `init(kv, log)` — once at load with the plugin's `noise-suppress-module-opt` entries as `key=value`, and
+  rtpengine's logger (`log(level, fmt, ...)`, syslog levels); keep `log` for errors later on. Return 0 on success.
 - `open(rate, kv)` — one instance per audio stream, with the per-call `noise-suppress-opt` entries;
   return NULL to leave that stream untouched.
 - `process(inst, pcm, n)` — clean `n` mono 16-bit samples in place. Samples out must equal samples in; buffer

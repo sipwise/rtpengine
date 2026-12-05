@@ -10,12 +10,17 @@
 
 #define NS_ABI_V1 1
 
+// Logger handed to init(); level is a syslog(3) level (LOG_ERR, LOG_WARNING, ...). Safe to call from any
+// plugin function, any thread. Messages end up in rtpengine's log.
+typedef void (*ns_log_fn)(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
 struct ns_module_v1 {
 	int abi_version;			// must be NS_ABI_V1
 	const char *name;			// module name, matches the file name
 	const char *const *opts;		// NULL-terminated list of per-call option keys this module understands (may be NULL)
-	// One-time setup from config. kv = NULL-terminated "key=value" strings. Return 0 on success. May be NULL.
-	int (*init)(const char *const *kv);
+	// One-time setup from config. kv = NULL-terminated "key=value" strings; log = rtpengine's logger, keep it
+	// for later use. Return 0 on success. May be NULL.
+	int (*init)(const char *const *kv, ns_log_fn log);
 	// Per-stream instance. kv = NULL-terminated "key=value" per-call options. NULL return = this stream
 	// can't be served and its audio passes through unchanged.
 	void *(*open)(int rate, const char *const *kv);

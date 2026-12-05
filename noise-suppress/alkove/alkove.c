@@ -1,9 +1,11 @@
 // Alkove noise suppression plugin for rtpengine (see ../ns_plugin.h). Built as alkove.so.
 #include "../ns_plugin.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <alkove.h>
 
 struct inst {
@@ -32,9 +34,18 @@ static const uint8_t live_options[] = { 6, 2,0,0,0,
 	8,0,0,0, 'l','o','w','P','o','w','e','r', 1,
 	9,0,0,0, 'n','o','r','m','a','l','i','z','e', 1 };
 
-// ponytail: the ABI has no log hook, so errors go to stderr; add one when a second plugin wants it
+static void log_stderr(int level, const char *fmt, ...) {
+	(void) level;
+	va_list ap;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+}
+static ns_log_fn plog = log_stderr;	// replaced by rtpengine's logger in init()
+
 static void err_log(const char *what, AlkError *err) {
-	fprintf(stderr, "alkove plugin: %s: %.*s\n", what,
+	plog(LOG_ERR, "alkove: %s: %.*s", what,
 			(int) err->message.len, err->message.ptr ? (const char *) err->message.ptr : "");
 	alk_bytes_free(err->message);
 	*err = (AlkError) {0};
@@ -72,7 +83,7 @@ static const AlkModel *model_load(const char *file) {
 	size_t len;
 	void *data = file_read(path, &len);
 	if (!data) {
-		fprintf(stderr, "alkove plugin: cannot read model '%s'\n", path);
+		plog(LOG_ERR, "alkove: cannot read model '%s'", path);
 		return NULL;
 	}
 	AlkError err = {0};
@@ -92,7 +103,7 @@ static int voice_load(struct voice *v, const char *print_path, const char *sampl
 	void *pd = print_path && sample_path ? file_read(print_path, &pl) : NULL;
 	int16_t *sd = pd ? file_read(sample_path, &sl) : NULL;
 	if (!pd || !sd || pl < sizeof(float) || sl < sizeof(int16_t)) {
-		fprintf(stderr, "alkove plugin: need both print and sample (readable), voice not enrolled\n");
+		plog(LOG_ERR, "alkove: need both print and sample (readable), voice not enrolled");
 		free(pd);
 		free(sd);
 		return -1;
@@ -109,7 +120,9 @@ static int voice_load(struct voice *v, const char *print_path, const char *sampl
 	return 0;
 }
 
-static int p_init(const char *const *kv) {
+static int p_init(const char *const *kv, ns_log_fn log) {
+	if (log)
+		plog = log;
 	const char *dir = kv_get(kv, "models");
 	models_dir = strdup(dir ? dir : "/etc/rtpengine/alkove");
 	focus = model_load("alkove-focus-1.alk");

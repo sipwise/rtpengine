@@ -1587,28 +1587,30 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 	// Noise suppression direction. ML_FLAG_NOISE_SUPPRESS lives on the receiving monologue (= the sink).
 	// An offer's sink is the offerer, who hears the callee; the answerer doesn't exist yet, so what
 	// is meant for it is parked on the offerer (_PEER) and applied when the answer shows up (source = offerer).
-	if (a.flags && a.flags->opmode != OP_ANSWER) {
+	// Only offer/answer have a caller and a callee; subscriptions etc. ignore these flags.
+	// The choice is written before the flag: media threads test the flag, then read the choice.
+	if (a.flags && a.flags->opmode == OP_OFFER) {
 		if (a.flags->noise_suppress_callee) {
-			ML_SET(sink_ml, NOISE_SUPPRESS);
 			ns_choice_set(&sink_ml->ns_choice, a.flags);
+			ML_SET(sink_ml, NOISE_SUPPRESS);
 		}
 		if (a.flags->noise_suppress_caller) {
-			ML_SET(sink_ml, NOISE_SUPPRESS_PEER);
 			ns_choice_set(&sink_ml->ns_choice_peer, a.flags);
+			ML_SET(sink_ml, NOISE_SUPPRESS_PEER);
 		}
 	}
 	else if (a.flags && a.flags->opmode == OP_ANSWER) {
 		if (a.flags->noise_suppress_caller) {
-			ML_SET(source_ml, NOISE_SUPPRESS_PEER);	// flag given on the answer only
 			ns_choice_set(&source_ml->ns_choice_peer, a.flags);
+			ML_SET(source_ml, NOISE_SUPPRESS_PEER);	// flag given on the answer only
 		}
 		if (a.flags->noise_suppress_callee) {
-			ML_SET(source_ml, NOISE_SUPPRESS);	// callee's audio goes to the offerer
 			ns_choice_set(&source_ml->ns_choice, a.flags);
+			ML_SET(source_ml, NOISE_SUPPRESS);	// callee's audio goes to the offerer
 		}
 		if (ML_ISSET(source_ml, NOISE_SUPPRESS_PEER)) {
-			ML_SET(sink_ml, NOISE_SUPPRESS);
 			ns_choice_copy(&sink_ml->ns_choice, &source_ml->ns_choice_peer);
+			ML_SET(sink_ml, NOISE_SUPPRESS);
 		}
 	}
 	// same codec both sides still has to be decoded, but only if there is a module to do the cleaning

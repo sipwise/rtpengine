@@ -10,7 +10,6 @@
 #include <rnnoise.h>
 
 #define HALF 12		// filter half-width in input samples (about 1.5 ms at 8 kHz per stage)
-#define MAXK 48		// 48 kHz / 1 kHz
 
 struct inst {
 	DenoiseState *st;

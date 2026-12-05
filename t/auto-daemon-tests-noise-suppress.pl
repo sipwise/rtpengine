@@ -23,6 +23,12 @@ my ($sock_a, $sock_b, $port_a, $port_b);
 sub call_with {
 	my ($name, $a_port, $b_port, $flags, $aflags) = @_;
 	($sock_a, $sock_b) = new_call([qw(198.51.100.43), $a_port], [qw(198.51.100.43), $b_port]);
+	offer_answer($name, $a_port, $b_port, $flags, $aflags);
+}
+
+# (re-)negotiate the current call
+sub offer_answer {
+	my ($name, $a_port, $b_port, $flags, $aflags) = @_;
 
 	($port_a) = offer($name, $flags, <<SDP);
 v=0
@@ -97,6 +103,16 @@ snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
 rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $halved));
 snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
 rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $in));
+
+# enabled by a re-INVITE on a call already flowing, untouched until then
+call_with('re-invite, before', 6024, 6026, { });
+snd($sock_b, $port_a, rtp(0, 8000, 5000, 0x1234, $in));
+rcv($sock_a, $port_b, rtpm(0, 8000, 5000, -1, $in));
+offer_answer('re-invite, after', 6024, 6026, { flags => ['noise-suppress-callee'] });
+snd($sock_b, $port_a, rtp(0, 8001, 5160, 0x1234, $in));
+rcv($sock_a, $port_b, rtpm(0, 8001, 5160, -1, $halved));
+snd($sock_a, $port_b, rtp(0, 8000, 5000, 0x4321, $in));
+rcv($sock_b, $port_a, rtpm(0, 8000, 5000, -1, $in));
 
 # plain flag: both directions
 call_with('both directions', 6020, 6022, { flags => ['noise-suppress'] });

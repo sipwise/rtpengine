@@ -153,7 +153,7 @@ include ../lib/common.Makefile
 TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS += test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
-TESTS += test-sequencer test-noise-suppress
+TESTS += test-sequencer test-noise-suppress test-rnnoise-resample
 ifeq ($(RTPENGINE_EXTENDED_TESTS),1)
 TESTS += test-amr-decode test-amr-encode
 endif
@@ -757,6 +757,9 @@ test-noise-suppress:	test-noise-suppress.o \
 	../lib/resample.o \
 	../lib/rescale.o \
 	log.o
+
+test-rnnoise-resample:	test-rnnoise-resample.c ../noise-suppress/rnnoise/rnnoise.c rnnoise-stub/rnnoise.h
+	$(CC) -O2 -Wall -Wextra -Irnnoise-stub -o $@ $< -lm
 
 ns-dummy.so:	ns-dummy-plugin.c ../noise-suppress/ns_plugin.h
 	$(CC) -fPIC -shared -o $@ $<
