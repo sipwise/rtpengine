@@ -581,6 +581,7 @@ test-stats:	test-stats.o \
 	../daemon/cdr.o \
 	../daemon/cli.strhash.o \
 	../daemon/codec.o \
+	../daemon/noise_suppress.o \
 	../daemon/common.o \
 	../daemon/control_ng_flags_parser.o \
 	../daemon/control_ng.o \
@@ -647,6 +648,7 @@ test-transcode:	test-transcode.o \
 	../daemon/cdr.o \
 	../daemon/cli.strhash.o \
 	../daemon/codec.o \
+	../daemon/noise_suppress.o \
 	../daemon/common.o \
 	../daemon/control_ng_flags_parser.o \
 	../daemon/control_ng.o \
