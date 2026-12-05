@@ -98,16 +98,6 @@ SRCS := main.c kernel.c helpers.c control_tcp.c call.c control_udp.c redis.c red
 ifneq ($(without_nftables),yes)
 SRCS += nftables.c
 endif
-
-# Alkove noise suppression: make with_alkove=yes ALKOVE_DIR=/path/to/alkove
-# build the C library first with unwinding panics (the release profile aborts, which would kill rtpengine):
-#   cd $ALKOVE_DIR && cargo build --profile python -p alkove-ios
-ifeq ($(with_transcoding)$(with_alkove),yesyes)
-ALKOVE_LIB ?= $(ALKOVE_DIR)/target/python/libalkove.a
-SRCS += noise_suppress.c noise_suppress_alkove.c
-CFLAGS += -DWITH_ALKOVE -DWITH_NOISE_SUPPRESS -I$(ALKOVE_DIR)/ios/ffi/include
-LDLIBS += $(ALKOVE_LIB) -lm -ldl -lpthread
-endif
 LIBSRCS := loglib.c auxlib.c rtplib.c str.c socket.c streambuf.c ssllib.c dtmflib.c mix_buffer.c poller.c \
 		bufferpool.c bencode.c netfilter_api.c
 LIBSRCS += arena.c

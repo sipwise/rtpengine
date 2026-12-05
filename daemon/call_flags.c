@@ -709,16 +709,6 @@ const char *call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("allow transcoding"):
 			out->allow_transcoding = true;
 			break;
-		case CSH_LOOKUP("noise-suppress"):
-		case CSH_LOOKUP("noise suppress"):
-			out->noise_suppress_caller = out->noise_suppress_callee = true;
-			break;
-		case CSH_LOOKUP("noise-suppress-caller"):
-			out->noise_suppress_caller = true;
-			break;
-		case CSH_LOOKUP("noise-suppress-callee"):
-			out->noise_suppress_callee = true;
-			break;
 		case CSH_LOOKUP("force-transcoding"):
 		case CSH_LOOKUP("force transcoding"):
 			out->force_transcoding = true;

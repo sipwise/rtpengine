@@ -25,7 +25,6 @@
 #endif
 #include "bufferpool.h"
 #include "ng_client.h"
-#include "noise_suppress.h"
 
 struct codec_timer {
 	struct timerthread_obj tt_obj;
@@ -225,10 +224,6 @@ struct codec_ssrc_handler {
 
 	// silence detection
 	silence_event_q silence_events;
-
-	// noise suppression (Alkove), created on the first frame that needs it
-	struct noise_suppress *ns;
-	bool ns_tried;
 
 	// DTMF audio suppression
 	unsigned long dtmf_start_ts;
@@ -1562,25 +1557,6 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 
 	// do we have to force everything through the transcoding engine even if codecs match?
 	bool force_transcoding = do_pcm_dtmf_blocking || do_dtmf_blocking || use_audio_player;
-	// Noise suppression direction. ML_FLAG_NOISE_SUPPRESS lives on the receiving monologue (= the sink).
-	// An offer's sink is the offerer, who hears the callee; the answerer doesn't exist yet, so what
-	// is meant for it is parked on the offerer (_PEER) and applied when the answer shows up (source = offerer).
-	if (a.flags && a.flags->opmode != OP_ANSWER) {
-		if (a.flags->noise_suppress_callee)
-			ML_SET(sink_ml, NOISE_SUPPRESS);
-		if (a.flags->noise_suppress_caller)
-			ML_SET(sink_ml, NOISE_SUPPRESS_PEER);
-	}
-	else if (a.flags && a.flags->opmode == OP_ANSWER) {
-		if (a.flags->noise_suppress_caller)
-			ML_SET(source_ml, NOISE_SUPPRESS_PEER);	// flag given on the answer only
-		if (a.flags->noise_suppress_callee)
-			ML_SET(source_ml, NOISE_SUPPRESS);	// callee's audio goes to the offerer
-		if (ML_ISSET(source_ml, NOISE_SUPPRESS_PEER))
-			ML_SET(sink_ml, NOISE_SUPPRESS);
-	}
-	if (ML_ISSET(sink_ml, NOISE_SUPPRESS))
-		force_transcoding = true; // same codec both sides still has to be decoded
 	if ( (a.flags && a.flags->force_transcoding) || ML_ISSET(sink_ml, FORCE_TRANSCODING)) {
 		ilogs(codec, LOG_DEBUG, "Flag force-transcoding exist");
 		force_transcoding = true;
@@ -4632,7 +4608,6 @@ static void __free_ssrc_handler(struct codec_ssrc_handler *ch) {
 	if (ch->dtmf_dsp)
 		dtmf_rx_free(ch->dtmf_dsp);
 	resample_shutdown(&ch->dtmf_resampler);
-	noise_suppress_free(&ch->ns);
 	t_queue_clear_full(&ch->dtmf_events, dtmf_event_free);
 	t_queue_clear_full(&ch->silence_events, silence_event_free);
 	t_queue_clear(&ch->async_jobs);
@@ -4883,15 +4858,6 @@ static int packet_decoded_encode(decoder_t *decoder, AVFrame *frame, void *u1, v
 
 	__dtmf_detect(ch, frame);
 	__silence_detect(ch, frame);
-
-	// after DTMF detection (in-band tones are read before the cleaner can dampen them)
-	if (mp->media_out && ML_ISSET(mp->media_out->monologue, NOISE_SUPPRESS)) {
-		if (!ch->ns_tried) {
-			ch->ns_tried = true;
-			ch->ns = noise_suppress_new(frame->sample_rate);
-		}
-		frame = noise_suppress_frame(ch->ns, frame);
-	}
 
 	// locking deliberately ignored
 	if (mp->media_out)
