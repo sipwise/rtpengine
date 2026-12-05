@@ -72,3 +72,18 @@ The enrolled voice is global and read once at startup; the plugin has no per-cal
 `open` runs on the media thread and must not do file I/O.
 
 Alkove runs at full quality with loudness normalisation off, so the call's level is not changed.
+
+## RNNoise plugin
+
+[RNNoise](https://github.com/xiph/rnnoise) is a small recurrent-network denoiser. It is far cheaper than Alkove
+(about 1 ms per 20 ms frame, roughly 5% of a core per call) but it is designed for steady background noise,
+not other people talking, and it works only on 48 kHz audio: the plugin resamples the call's audio (8 kHz, 16 kHz,
+or any rate that divides 48000) up and back down with a small windowed-sinc filter. It has no options.
+
+Build RNNoise as a static library with position-independent code, then the plugin:
+
+    cd $RNNOISE_DIR && ./autogen.sh && ./configure --enable-static --disable-shared CFLAGS="-O3 -fPIC" && make
+    make -C noise-suppress/rnnoise RNNOISE_DIR=$RNNOISE_DIR
+
+Install `rnnoise.so` into the module directory and add `rnnoise` to `noise-suppress-modules`. Both plugins can be loaded
+at once; pick one per call with `noise-suppress-module=rnnoise` and set a default with `noise-suppress-default`.
