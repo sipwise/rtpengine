@@ -233,7 +233,8 @@ enum {
 #define ML_FLAG_MOH_ZEROCONN			(1LL << 26)
 #define ML_FLAG_FORCE_TRANSCODING		(1LL << 27)
 #define ML_FLAG_BUNDLE				(1LL << 28)
-#define ML_FLAG_NOISE_SUPPRESS			(1LL << 29)
+#define ML_FLAG_NOISE_SUPPRESS			(1LL << 29)	// audio sent to this monologue is cleaned
+#define ML_FLAG_NOISE_SUPPRESS_PEER		(1LL << 30)	// offerer only: audio sent to its answerer is cleaned
 
 /* call_t */
 #define CALL_FLAG_IPV4_OFFER			(1LL << 16)

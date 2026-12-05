@@ -104,8 +104,8 @@ endif
 #   cd $ALKOVE_DIR && cargo build --profile python -p alkove-ios
 ifeq ($(with_transcoding)$(with_alkove),yesyes)
 ALKOVE_LIB ?= $(ALKOVE_DIR)/target/python/libalkove.a
-SRCS += noise_suppress.c
-CFLAGS += -DWITH_ALKOVE -I$(ALKOVE_DIR)/ios/ffi/include
+SRCS += noise_suppress.c noise_suppress_alkove.c
+CFLAGS += -DWITH_ALKOVE -DWITH_NOISE_SUPPRESS -I$(ALKOVE_DIR)/ios/ffi/include
 LDLIBS += $(ALKOVE_LIB) -lm -ldl -lpthread
 endif
 LIBSRCS := loglib.c auxlib.c rtplib.c str.c socket.c streambuf.c ssllib.c dtmflib.c mix_buffer.c poller.c \
