@@ -1381,6 +1381,23 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
     only to RTP peers that have advertised support for the __CN__ RTP payload type,
     in which case the silence audio frames will be replaced by __CN__ RTP frames.
 
+- __\-\-noise-suppress-module-dir=__*DIR*
+
+    Directory to load noise suppression plugins (`<name>.so`) from. Defaults to
+    `/usr/lib/rtpengine/noise-suppress`. See `docs/noise_suppression.md`.
+
+- __\-\-noise-suppress-modules=__*NAME*,*NAME*,...
+
+    Noise suppression plugins to load at startup. Can be given multiple times.
+
+- __\-\-noise-suppress-default=__*NAME*
+
+    Plugin to use for calls that don't name one. Defaults to the first one loaded.
+
+- __\-\-noise-suppress-module-opt=__*NAME*.*KEY*=*VALUE*
+
+    Option passed to a plugin when it is loaded. Can be given multiple times.
+
 - __\-\-cn-payload=__*INT*
 
     Specify one comfort noise parameter. This option can be given multiple times
