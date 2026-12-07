@@ -1110,17 +1110,26 @@ close:
 }
 
 void control_ng_free(struct control_ng *c) {
-	rtpe_poller_del_item(rtpe_control_poller, c->udp_listener.fd);
-	reset_socket(&c->udp_listener);
+	if (c->udp_listener.fd != -1) {
+		rtpe_poller_del_item(rtpe_control_poller, c->udp_listener.fd);
+		reset_socket(&c->udp_listener);
+	}
 	streambuf_listener_shutdown(&c->tcp_listener);
 }
 
-struct control_ng *control_ng_new(const endpoint_t *ep) {
-	struct control_ng *c;
 
-	c = obj_alloc0(struct control_ng, control_ng_free);
+static struct control_ng *control_ng_alloc(void) {
+	__auto_type c = obj_alloc0(struct control_ng, control_ng_free);
 
 	c->udp_listener.fd = -1;
+	c->tcp_listener.listener.fd = -1;
+
+	return c;
+}
+
+
+struct control_ng *control_ng_new(const endpoint_t *ep) {
+	struct control_ng *c = control_ng_alloc();
 
 	if (udp_listener_init(&c->udp_listener, ep, control_ng_incoming, &c->obj))
 		goto fail2;
@@ -1137,8 +1146,7 @@ fail2:
 }
 
 struct control_ng *control_ng_tcp_new(const endpoint_t *ep) {
-	struct control_ng *ctrl_ng = obj_alloc0(struct control_ng, NULL);
-	ctrl_ng->udp_listener.fd = -1;
+	struct control_ng *ctrl_ng = control_ng_alloc();
 
 	if (streambuf_listener_init(&ctrl_ng->tcp_listener, ep, control_incoming,
 				control_stream_readable, control_closed, &ctrl_ng->obj))
