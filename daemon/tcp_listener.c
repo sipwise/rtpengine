@@ -272,5 +272,7 @@ void streambuf_stream_close(struct streambuf_stream *s) {
 	streambuf_stream_closed(s->sock.fd, s);
 }
 void streambuf_stream_shutdown(struct streambuf_stream *s) {
-	shutdown(s->sock.fd, SHUT_WR);
+	LOCK(&s->lock);
+	if (s->sock.fd != -1)
+		shutdown(s->sock.fd, SHUT_WR);
 }
