@@ -268,8 +268,10 @@ fail:
 void streambuf_listener_shutdown(struct streambuf_listener *listener) {
 	if (!listener)
 		return;
-	rtpe_poller_del_item(rtpe_control_poller, listener->listener.fd);
-	reset_socket(&listener->listener);
+	if (listener->listener.fd != -1) {
+		rtpe_poller_del_item(rtpe_control_poller, listener->listener.fd);
+		reset_socket(&listener->listener);
+	}
 	t_hash_table_destroy_ptr(&listener->streams);
 }
 
