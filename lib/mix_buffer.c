@@ -227,6 +227,7 @@ static bool mix_buffer_write_slow(struct mix_buffer *mb, mix_buffer_ssrc_source 
 // The filled part [read_pos, head_write_pos) wraps around the end of the buffer: the samples
 // from read_pos to the end belong to the previous loop. This includes a buffer that is exactly
 // full (fill == size), where head_write_pos == read_pos.
+// buffer must be locked
 static bool mix_buffer_wrapped(struct mix_buffer *mb) {
 	if (mb->head_write_pos < mb->read_pos)
 		return true;
@@ -234,6 +235,7 @@ static bool mix_buffer_wrapped(struct mix_buffer *mb) {
 }
 
 
+// buffer must be locked
 static void mix_buffer_src_add_delay(struct mix_buffer *mb, mix_buffer_ssrc_source *src,
 		unsigned int samples)
 {
@@ -253,6 +255,7 @@ static void mix_buffer_src_add_delay(struct mix_buffer *mb, mix_buffer_ssrc_sour
 }
 
 
+// buffer must be locked
 static void mix_buffer_src_init_pos(struct mix_buffer *mb, mix_buffer_ssrc_source *src) {
 	src->write_pos = mb->read_pos;
 	src->loops = mb->loops;
@@ -262,6 +265,7 @@ static void mix_buffer_src_init_pos(struct mix_buffer *mb, mix_buffer_ssrc_sourc
 }
 
 
+// buffer must be locked
 static void mix_buff_src_shift_delay(struct mix_buffer *mb, mix_buffer_ssrc_source *src,
 		const int64_t last, const int64_t now)
 {
