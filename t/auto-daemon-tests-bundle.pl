@@ -25,6 +25,829 @@ my ($sock_a, $sock_b, $sock_c, $sock_d, $port_a, $port_b, $port_c, $ssrc_a, $ssr
 
 
 
+($sock_a, $sock_b, $sock_c) =
+	new_call([qw(198.51.100.50 3000)],
+		[qw(198.51.100.50 3002)],
+		[qw(198.51.100.50 4000)]);
+
+
+($port_a, undef, $port_b) = offer('bundled SRTP',
+	{ bundle => ['require'], 'transport-protocol' => 'RTP/AVP' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 3002 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+is($port_a, $port_b, "same port");
+
+
+($port_c, undef, $srtp_key_a, $port_d, undef, $srtp_key_b) = answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4000 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+m=video 4000 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=mid:2
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+isnt($port_c, $port_d, "different port");
+
+
+$srtp_ctx_a = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_a,
+};
+$srtp_ctx_b = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_b,
+};
+$srtp_ctx_a_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+$srtp_ctx_b_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+
+     snd($sock_c, $port_a,  rtp(0, 1000, 3000, 0x1234, "\x00" x 160));
+srtp_rcv($sock_a, $port_c, rtpm(0, 1000, 3000, 0x1234, "\x00" x 160), $srtp_ctx_a);
+
+srtp_snd($sock_a, $port_c,  rtp(0, 2000, 4000, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_c, $port_a, rtpm(0, 2000, 4000, 0x6543, "\x11" x 160, [[1, '1']]));
+
+
+     snd($sock_c, $port_a,  rtp(105, 5000, 7000, 0x1234, "\x55" x 160));
+srtp_rcv($sock_b, $port_d, rtpm(105, 5000, 7000, 0x1234, "\x55" x 160), $srtp_ctx_b);
+
+srtp_snd($sock_b, $port_d,  rtp(105, 6000, 8000, 0x6543, "\x66" x 160), $srtp_ctx_b_rev);
+     rcv($sock_c, $port_a, rtpm(105, 6000, 8000, 0x6543, "\x66" x 160, [[1, '2']]));
+
+
+
+
+offer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendonly
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 3002 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendonly
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=inactive
+a=rtcp:PORT
+SDP
+
+answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4000 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=recvonly
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+m=video 0 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video 0 RTP/SAVP 105
+c=IN IP4 0.0.0.0
+SDP
+
+
+     snd($sock_c, $port_a,  rtp(0, 1001, 3160, 0x1234, "\x00" x 160));
+rcv_no($sock_a); # sendonly
+
+srtp_snd($sock_a, $port_c,  rtp(0, 2001, 4160, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_c, $port_a, rtpm(0, 2001, 4160, 0x6543, "\x11" x 160, [[1, '1']]));
+
+
+     snd($sock_c, $port_a,  rtp(105, 5001, 7160, 0x1234, "\x55" x 160));
+rcv_no($sock_b); # inactive
+
+srtp_snd($sock_b, $port_d,  rtp(105, 6001, 8160, 0x6543, "\x66" x 160), $srtp_ctx_b_rev);
+rcv_no($sock_c); # inactive
+
+
+
+
+($sock_a, $sock_b, $sock_c) =
+	new_call([qw(198.51.100.50 3010)],
+		[qw(198.51.100.50 3012)],
+		[qw(198.51.100.50 4010)]);
+
+
+($port_a, undef, $port_b) = offer('bundled SRTP',
+	{ bundle => ['require'], 'transport-protocol' => 'RTP/AVP' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3010 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 3012 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+is($port_a, $port_b, "same port");
+
+
+($port_c, undef, $srtp_key_a, $port_d, undef, $srtp_key_b) = answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4010 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+m=video 4000 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=mid:2
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+isnt($port_c, $port_d, "different port");
+
+
+$srtp_ctx_a = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_a,
+};
+$srtp_ctx_b = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_b,
+};
+$srtp_ctx_a_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+$srtp_ctx_b_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+
+     snd($sock_c, $port_a,  rtp(0, 1000, 3000, 0x1234, "\x00" x 160));
+srtp_rcv($sock_a, $port_c, rtpm(0, 1000, 3000, 0x1234, "\x00" x 160), $srtp_ctx_a);
+
+srtp_snd($sock_a, $port_c,  rtp(0, 2000, 4000, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_c, $port_a, rtpm(0, 2000, 4000, 0x6543, "\x11" x 160, [[1, '1']]));
+
+
+     snd($sock_c, $port_a,  rtp(105, 5000, 7000, 0x1234, "\x55" x 160));
+srtp_rcv($sock_b, $port_d, rtpm(105, 5000, 7000, 0x1234, "\x55" x 160), $srtp_ctx_b);
+
+srtp_snd($sock_b, $port_d,  rtp(105, 6000, 8000, 0x6543, "\x66" x 160), $srtp_ctx_b_rev);
+     rcv($sock_c, $port_a, rtpm(105, 6000, 8000, 0x6543, "\x66" x 160, [[1, '2']]));
+
+
+
+
+offer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3010 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=recvonly
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 3012 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=recvonly
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=inactive
+a=rtcp:PORT
+SDP
+
+answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4010 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendonly
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+m=video 0 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video 0 RTP/SAVP 105
+c=IN IP4 0.0.0.0
+SDP
+
+
+     snd($sock_c, $port_a,  rtp(0, 1001, 3160, 0x1234, "\x00" x 160));
+srtp_rcv($sock_a, $port_c, rtpm(0, 1001, 3160, 0x1234, "\x00" x 160), $srtp_ctx_a);
+
+srtp_snd($sock_a, $port_c,  rtp(0, 2001, 4160, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+rcv_no($sock_c); # sendonly
+
+
+     snd($sock_c, $port_a,  rtp(105, 5001, 7160, 0x1234, "\x55" x 160));
+rcv_no($sock_b); # inactive
+
+srtp_snd($sock_b, $port_d,  rtp(105, 6001, 8160, 0x6543, "\x66" x 160), $srtp_ctx_b_rev);
+rcv_no($sock_c); # inactive
+
+
+
+
+($sock_a, $sock_b, $sock_c) =
+	new_call([qw(198.51.100.50 3020)],
+		[qw(198.51.100.50 3022)],
+		[qw(198.51.100.50 4020)]);
+
+
+($port_a, undef, $srtp_key_a, $port_b, undef, $srtp_key_b) = offer('bundled SRTP',
+	{ bundle => ['require'], 'transport-protocol' => 'RTP/SAVP', DTLS => 'off',
+		SDES => ['only-AES_CM_128_HMAC_SHA1_80'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3020 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+m=video 3022 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+is($port_a, $port_b, "same port");
+isnt($srtp_key_a, $srtp_key_b, "different SDES keys offered"); # XXX even with "require" ?
+
+
+($port_c, undef, $port_d) = answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4020 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 4020 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=mid:2
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+isnt($port_c, $port_d, "different port");
+
+
+# first crypto suite applies to all
+$srtp_ctx_a = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_a,
+};
+$srtp_ctx_a_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+
+
+     snd($sock_a, $port_c,  rtp(0, 1000, 3000, 0x1234, "\x00" x 160));
+srtp_rcv($sock_c, $port_a, rtpm(0, 1000, 3000, 0x1234, "\x00" x 160, [[1, '1']]), $srtp_ctx_a);
+
+srtp_snd($sock_c, $port_a,  rtp(0, 2000, 4000, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_a, $port_c, rtpm(0, 2000, 4000, 0x6543, "\x11" x 160));
+
+     snd($sock_b, $port_d,  rtp(105, 5000, 7000, 0x1234, "\x55" x 160));
+srtp_rcv($sock_c, $port_a, rtpm(105, 5000, 7000, 0x1234, "\x55" x 160, [[1, '2']]), $srtp_ctx_a);
+
+srtp_snd($sock_c, $port_a,  rtp(105, 6000, 8000, 0x6543, "\x66" x 160), $srtp_ctx_a_rev);
+     rcv($sock_b, $port_d, rtpm(105, 6000, 8000, 0x6543, "\x66" x 160));
+
+
+
+
+offer('bundled SRTP',
+	{ SDES => ['only-AES_CM_128_HMAC_SHA1_80'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3020 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendonly
+m=video 3022 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=inactive
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4020 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=recvonly
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 0 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+a=mid:2
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=recvonly
+a=rtcp:PORT
+m=video 0 RTP/AVP 105
+c=IN IP4 0.0.0.0
+SDP
+
+
+     snd($sock_a, $port_c,  rtp(0, 1001, 3160, 0x1234, "\x00" x 160));
+srtp_rcv($sock_c, $port_a, rtpm(0, 1001, 3160, 0x1234, "\x00" x 160, [[1, '1']]), $srtp_ctx_a);
+
+srtp_snd($sock_c, $port_a,  rtp(0, 2001, 4160, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+rcv_no($sock_a); # sendonly
+
+
+     snd($sock_b, $port_d,  rtp(105, 5001, 7160, 0x1234, "\x55" x 160));
+rcv_no($sock_c); # inactive
+
+srtp_snd($sock_c, $port_a,  rtp(105, 6001, 8160, 0x6543, "\x66" x 160), $srtp_ctx_a_rev);
+rcv_no($sock_b); # inactive
+
+
+
+($sock_a, $sock_b, $sock_c) =
+	new_call([qw(198.51.100.50 3030)],
+		[qw(198.51.100.50 3032)],
+		[qw(198.51.100.50 4030)]);
+
+
+($port_a, undef, $srtp_key_a, $port_b, undef, $srtp_key_b) = offer('bundled SRTP',
+	{ bundle => ['require'], 'transport-protocol' => 'RTP/SAVP', DTLS => 'off',
+		SDES => ['only-AES_CM_128_HMAC_SHA1_80'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3030 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+m=video 3032 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap-allow-mixed
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+is($port_a, $port_b, "same port");
+isnt($srtp_key_a, $srtp_key_b, "different SDES keys offered"); # XXX even with "require" ?
+
+
+($port_c, undef, $port_d) = answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4030 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendrecv
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 4020 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=mid:2
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:kdsghjhsdgdfASAs0YLzPUplJkjOhTZK2dvOwo6c
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 105
+c=IN IP4 203.0.113.1
+a=rtpmap:105 H264/90000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+isnt($port_c, $port_d, "different port");
+
+
+# first crypto suite applies to all
+$srtp_ctx_a = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => $srtp_key_a,
+};
+$srtp_ctx_a_rev = {
+	cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c',
+};
+
+
+     snd($sock_a, $port_c,  rtp(0, 1000, 3000, 0x1234, "\x00" x 160));
+srtp_rcv($sock_c, $port_a, rtpm(0, 1000, 3000, 0x1234, "\x00" x 160, [[1, '1']]), $srtp_ctx_a);
+
+srtp_snd($sock_c, $port_a,  rtp(0, 2000, 4000, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_a, $port_c, rtpm(0, 2000, 4000, 0x6543, "\x11" x 160));
+
+
+     snd($sock_b, $port_d,  rtp(105, 5000, 7000, 0x1234, "\x55" x 160));
+srtp_rcv($sock_c, $port_a, rtpm(105, 5000, 7000, 0x1234, "\x55" x 160, [[1, '2']]), $srtp_ctx_a);
+
+srtp_snd($sock_c, $port_a,  rtp(105, 6000, 8000, 0x6543, "\x66" x 160), $srtp_ctx_a_rev);
+     rcv($sock_b, $port_d, rtpm(105, 6000, 8000, 0x6543, "\x66" x 160));
+
+
+
+
+offer('bundled SRTP',
+	{ SDES => ['only-AES_CM_128_HMAC_SHA1_80'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 3030 RTP/AVP 0
+c=IN IP4 198.51.100.50
+a=recvonly
+m=video 3032 RTP/AVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio PORT RTP/SAVP 0
+c=IN IP4 203.0.113.1
+a=mid:1
+a=rtpmap:0 PCMU/8000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+m=video PORT RTP/SAVP 105
+c=IN IP4 203.0.113.1
+a=mid:2
+a=bundle-only
+a=rtpmap:105 H264/90000
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=inactive
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128
+SDP
+
+answer('bundled SRTP',
+	{ }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+a=group:BUNDLE 1 2
+m=audio 4030 RTP/SAVP 0
+c=IN IP4 198.51.100.50
+a=sendonly
+a=mid:1
+a=extmap:1 urn:ietf:params:rtp-hdrext:sdes:mid
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c
+m=video 0 RTP/SAVP 105
+c=IN IP4 198.51.100.50
+a=rtpmap:105 H264/90000
+a=inactive
+a=mid:2
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=sendonly
+a=rtcp:PORT
+m=video 0 RTP/AVP 105
+c=IN IP4 0.0.0.0
+SDP
+
+
+     snd($sock_a, $port_c,  rtp(0, 1001, 3160, 0x1234, "\x00" x 160));
+rcv_no($sock_c); # sendonly
+
+srtp_snd($sock_c, $port_a,  rtp(0, 2001, 4160, 0x6543, "\x11" x 160), $srtp_ctx_a_rev);
+     rcv($sock_a, $port_c, rtpm(0, 2001, 4160, 0x6543, "\x11" x 160));
+
+
+     snd($sock_b, $port_d,  rtp(105, 5001, 7160, 0x1234, "\x55" x 160));
+rcv_no($sock_c); # inactive
+
+srtp_snd($sock_c, $port_a,  rtp(105, 6001, 8160, 0x6543, "\x66" x 160), $srtp_ctx_a_rev);
+rcv_no($sock_b); # inactive
+
+
+
 new_call;
 
 publish('plain publish to bundle subscribe', { }, <<SDP);
@@ -3614,7 +4437,7 @@ if ($ENV{RTPENGINE_EXTENDED_TESTS}) {
 
 	is($resp->{interfaces}[0]{name}, 'default', 'intf found');
 	is($resp->{interfaces}[0]{address}, '203.0.113.1', 'address found');
-	is($resp->{interfaces}[0]{ports}{used}, 184, 'port usage');
+	is($resp->{interfaces}[0]{ports}{used}, 208, 'port usage');
 	is($resp->{interfaces}[1]{name}, 'default', 'intf found');
 	is($resp->{interfaces}[1]{address}, '2001:db8:4321::1', 'address found');
 	is($resp->{interfaces}[1]{ports}{used}, 2, 'port usage');
