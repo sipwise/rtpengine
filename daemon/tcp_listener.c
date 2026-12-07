@@ -142,13 +142,18 @@ close:
 
 static void streambuf_stream_writeable(int fd, void *p) {
 	struct streambuf_stream *s = p;
+	int ret;
 
-	LOCK(&s->lock);
+	{
+		LOCK(&s->lock);
 
-	if (s->sock.fd == -1)
-		return;
+		if (s->sock.fd == -1)
+			return;
 
-	if (streambuf_writeable(s->outbuf))
+		ret = streambuf_writeable(s->outbuf);
+	}
+
+	if (ret)
 		streambuf_stream_close(s);
 }
 
