@@ -1193,7 +1193,9 @@ bool __init_stream(struct packet_stream *ps) {
 	else
 		dtls_shutdown(ps);
 
-	if (MEDIA_ISSET(media, SDES) && dtls_active == -1) {
+	bool non_primary_bundle = ps->media->bundle && ps->media->bundle != ps->media;
+
+	if (MEDIA_ISSET(media, SDES) && dtls_active == -1 && !non_primary_bundle) {
 		for (__auto_type l = ps->sfds.head; l; l = l->next) {
 			stream_fd *sfd = l->data;
 			struct crypto_params_sdes *cps = media->sdes_in.head
