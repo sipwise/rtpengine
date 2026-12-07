@@ -1156,6 +1156,12 @@ fail:
 
 static void notify_tcp_client(gpointer key, gpointer value, gpointer user_data) {
 	struct streambuf_stream *s = (struct streambuf_stream *)value;
+
+	LOCK(&s->lock);
+
+	if (s->sock.fd == -1)
+		return;
+
 	str *to_send = (str *)user_data;
 	char cookie_buf[17];
 	str cookie = STR_CONST(cookie_buf);
