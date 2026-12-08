@@ -7239,9 +7239,11 @@ static int rtpengine46(struct sk_buff *oskb,
 
 #if RTP_LOOP_PROTECT
 	if (g->target.loop_protect) {
+		bool lp;
+
 		spin_lock_irqsave(&g->ssrc_stats_lock, flags);
 
-		bool lp = loop_detect(&g->loop_protector, data, datalen, packet_ts);
+		lp = loop_detect(&g->loop_protector, data, datalen, packet_ts);
 
 		spin_unlock_irqrestore(&g->ssrc_stats_lock, flags);
 
