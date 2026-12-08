@@ -74,7 +74,15 @@ TESTEOF
 
   # Use env -i to prevent kbuild state (KBUILD_EXTMOD, M, MAKEFLAGS, etc.)
   # leaking from an outer kbuild invocation into the compile test.
-  if env -i PATH="$PATH" make -j1 -C "${KSRC}" M="${nft_test_dir}" modules >/dev/null 2>&1; then
+  # Forward a selected compiler (e.g. CC=gcc-13 to match the kernel) as a
+  # make command-line variable, so that kbuild does not replace it with its
+  # default. Otherwise the test fails on hosts without that default compiler,
+  # and the wrong callback signature is selected.
+  cc_arg=()
+  if [ -n "${CC}" ]; then
+    cc_arg=(CC="${CC}")
+  fi
+  if env -i PATH="$PATH" make -j1 -C "${KSRC}" M="${nft_test_dir}" "${cc_arg[@]}" modules >/dev/null 2>&1; then
     echo "ccflags-y += -DNFT_EXPR_OPS_VALIDATE_HAS_DATA"
   fi
 
