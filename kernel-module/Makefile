@@ -24,4 +24,4 @@ install:
 	depmod -a
 
 $(M)/rtpengine-kmod.mk:
-	$(M)/gen-rtpengine-kmod-flags >$@
+	$(if $(filter-out default,$(origin CC)),CC="$(CC)") $(M)/gen-rtpengine-kmod-flags >$@
