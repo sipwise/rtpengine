@@ -4,7 +4,9 @@
 #if RTP_LOOP_PROTECT
 
 bool loop_detect(struct loop_protector *lp, const char *buf, size_t len, int64_t tv) {
-	for (unsigned int i = 0; i < RTP_LOOP_PACKETS; i++) {
+	unsigned int i;
+
+	for (i = 0; i < RTP_LOOP_PACKETS; i++) {
 		if (lp->lp_buf[i].len != len)
 			continue;
 		if (memcmp(lp->lp_buf[i].buf, buf, MIN(len, RTP_LOOP_PROTECT)))
