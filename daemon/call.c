@@ -2109,14 +2109,18 @@ next:
 }
 
 
+/**
+ * Detach the media from its sockets, without closing them, because the endpoint maps
+ * keep holding them, so that a later re-negotiation of the media gets the same ports.
+ */
 static void __disable_streams(struct call_media *media, unsigned int num_ports) {
 	media->endpoint_map = NULL;
 
 	__num_media_streams(media, num_ports);
 
 	IQUEUE_FOREACH(&media->streams, ps) {
-		t_queue_clear(&ps->sfds);
 		ps->selected_sfd = NULL;
+		t_queue_clear_full(&ps->sfds, stream_fd_dec);
 	}
 }
 
