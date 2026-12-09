@@ -37,6 +37,7 @@
 #include "janus.h"
 #include "audio_player.h"
 #include "bufferpool.h"
+#include "tc_offload.h"
 
 #include "nft_rtpengine.h"
 #include "common.h"
@@ -173,6 +174,7 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 	ice_fragments_cleanup(c->sdp_fragments, false);
 
 	IQUEUE_FOREACH(&c->streams, ps) {
+		tc_offload_sync_stats(ps);
 		int64_t last_packet = packet_stream_last_packet(ps);
 		int64_t timestamp = last_packet;
 

@@ -80,6 +80,13 @@ LDLIBS += $(LDLIBS_MQTT)
 CFLAGS += $(CFLAGS_LIBHIREDIS_SSL)
 LDLIBS += $(LDLIBS_LIBHIREDIS_SSL)
 
+TC_OFFLOAD_OBJS := ../daemon/tc_offload.o
+ifeq ($(with_tc_offload),yes)
+CFLAGS += $(CFLAGS_LIBBPF)
+LDLIBS += $(LDLIBS_LIBBPF)
+TC_OFFLOAD_OBJS += ../daemon/tc_bpf.o
+endif
+
 COMMONOBJS := ../lib/str.o ../lib/auxlib.o ../lib/rtplib.o ../lib/loglib.o ../lib/ssllib.o
 
 include ../lib/common.Makefile
@@ -608,6 +615,7 @@ test-stats:	test-stats.o \
 	../daemon/statistics.o \
 	../daemon/stun.o \
 	../daemon/t38.o \
+	$(TC_OFFLOAD_OBJS) \
 	../daemon/tcp_listener.o \
 	../daemon/timerthread.o \
 	../daemon/udp_listener.o \
@@ -673,6 +681,7 @@ test-transcode:	test-transcode.o \
 	../daemon/statistics.o \
 	../daemon/stun.o \
 	../daemon/t38.o \
+	$(TC_OFFLOAD_OBJS) \
 	../daemon/tcp_listener.o \
 	../daemon/timerthread.o \
 	../daemon/udp_listener.o \
