@@ -2051,6 +2051,10 @@ del_next:
 }
 
 
+/**
+ * Detach the media from its sockets, without closing them, because the endpoint maps
+ * keep holding them, so that a later re-negotiation of the media gets the same ports.
+ */
 static void __disable_streams(struct call_media *media, unsigned int num_ports) {
 	struct packet_stream *ps;
 
@@ -2060,7 +2064,7 @@ static void __disable_streams(struct call_media *media, unsigned int num_ports) 
 
 	for (__auto_type l = media->streams.head; l; l = l->next) {
 		ps = l->data;
-		t_queue_clear(&ps->sfds);
+		t_queue_clear_full(&ps->sfds, stream_fd_dec);
 		ps->selected_sfd = NULL;
 	}
 }
