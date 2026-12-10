@@ -3162,9 +3162,11 @@ static ssize_t proc_main_control_write(struct file *file, const char __user *buf
 		if (!t)
 			return -ENOENT;
 		err = unlink_table(t);
-		t = NULL;
-		if (err)
+		if (err) {
+			table_put(t);
 			return err;
+		}
+		t = NULL;
 	}
 	else if (!strncmp(b, "kill ", 5)) {
 		id = simple_strtoul(b + 5, &endp, 10);
@@ -3176,9 +3178,11 @@ static ssize_t proc_main_control_write(struct file *file, const char __user *buf
 		if (!t)
 			return -ENOENT;
 		err = kill_table(t);
-		t = NULL;
-		if (err)
+		if (err) {
+			table_put(t);
 			return err;
+		}
+		t = NULL;
 	}
 	else
 		return -EINVAL;
