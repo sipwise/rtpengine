@@ -1,3 +1,30 @@
+ngcp-rtpengine (26.3.1.6+0~mr26.3.1.6) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [3f98f43] MT#55283 protect against pointer wrap/overflow
+  * [edd3885] MT#55283 add missing lock
+  * [9ea9ada] MT#55283 add locking to streambuf_stream
+  * [3467983] MT#55283 protect NG callbacks from closed sockets
+  * [14fa08b] MT#55283 additional streambuf locking
+  * [f3def2e] MT#55283 missing lock in notify_tcp_client
+  * [f5b4b47] MT#55283 fix double lock
+  * [d1a0198] MT#55283 fix incorrect listener cleanups
+  * [b776b67] MT#55283 streamline/fix NG listener init & shutdwn
+  * [997fd2f] MT#55283 use correct SDES ctx when bundled
+  * [c88e40c] MT#55283 fix table ref leak
+
+  [ Nikolay Feshenko ]
+  * [2bfaab2] MT#55283 injected DTMF starts on RTP timestamps past 2^31
+
+  [ Donat Zenichev ]
+  * [41a68e4] MT#66899 rtpp flags handling: bare key mustn't get an empty value
+  * [be05057] MT#66899 t: cover bare to-tag case from efc2f2035
+
+  [ Idan Freiberg ]
+  * [791ff53] MT#55283 kernel-module: pass CC to the nft_expr_ops compile test
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 11 Dec 2026 18:59:32 +0100
+
 ngcp-rtpengine (26.3.1.5+0~mr26.3.1.5) unstable; urgency=medium
 
   [ Richard Fuchs ]
