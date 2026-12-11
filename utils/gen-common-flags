@@ -123,6 +123,14 @@ if pkg-config libiptc; then
   echo "CFLAGS_LIBIPTC += -DHAVE_LIBIPTC"
 fi
 
+# libbpf and clang: optional eBPF TC offload (Linux only), override with with_tc_offload=yes|no
+if [ "${with_tc_offload}" = yes ] || { [ -z "${with_tc_offload}" ] && [ "$(uname -s)" = Linux ] \
+    && pkg-config --exists libbpf && command -v "${CLANG:-clang}" >/dev/null; }; then
+  gen-pkgconf-flags LIBBPF libbpf
+  echo "CFLAGS_LIBBPF += -DHAVE_TC_OFFLOAD"
+  echo "with_tc_offload ?= yes"
+fi
+
 # alternative MySQL/MariaDB
 if pkg-config --exists libmariadb; then
   gen-pkgconf-flags MYSQL libmariadb
