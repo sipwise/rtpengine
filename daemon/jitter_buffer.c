@@ -390,7 +390,7 @@ int buffer_packet(struct media_packet *mp, const str *s) {
 	mp->stream = mp->sfd->stream;
 	mp->media = mp->stream->media;
 
-	struct jitter_buffer *jb = mp->stream->jb;
+	struct jitter_buffer *jb = mp->stream ? mp->stream->jb : NULL;
 	if (!jb || jb->disabled || !PS_ISSET(mp->sfd->stream, RTP))
 		goto end;
 
@@ -498,8 +498,7 @@ end_unlock:
 
 end:
 	rwlock_unlock_r(&call->master_lock);
-	if (p)
-		jb_packet_free(&p);
+	jb_packet_free(&p);
 	return ret;
 }
 
@@ -513,24 +512,22 @@ static void decrement_buffer(struct jitter_buffer *jb) {
 		jb->buffer_len--;
 }
 
-// jb and call are unlocked
+// jb and call are locked
 static void set_jitter_values(struct media_packet *mp) {
 	struct jitter_buffer *jb = mp->stream->jb;
-	if(!jb || !mp->rtp)
+	if (!mp->rtp)
 		return;
+
 	int curr_seq = ntohs(mp->rtp->seq_num); 
 	int payload_type = (mp->rtp->m_pt & 0x7f);
 	int dtmf = 0;
 
-	call_t *call = mp->call;
-	RWLOCK_R(&call->master_lock);
 	const rtp_payload_type *rtp_pt = codec_rtp_pt(mp, payload_type);
 	if(rtp_pt) {
 		if(rtp_pt->codec_def && rtp_pt->codec_def->dtmf)
 			dtmf = 1;
 	}
 
-	LOCK(&jb->lock);
 	if(jb->next_exp_seq && !dtmf) {
 		if(curr_seq > jb->next_exp_seq) {
 			int marker = (mp->rtp->m_pt & 0x80) ? 1 : 0;
@@ -562,23 +559,31 @@ static void set_jitter_values(struct media_packet *mp) {
 		jb->next_exp_seq = curr_seq + 1;
 }
 
-static void __jb_send_later(struct timerthread_queue *ttq, void *p) {
-	struct jb_packet *cp = p;
-	set_jitter_values(&cp->mp);
-	play_buffered(p);
-};
 // jb and call are locked
 static void __jb_send_now(struct timerthread_queue *ttq, void *p) {
+	struct jb_packet *cp = p;
+
+	set_jitter_values(&cp->mp);
+	play_buffered(p);
+}
+
+// jb and call are not locked
+static void __jb_send_later(struct timerthread_queue *ttq, void *p) {
 	struct jitter_buffer *jb = (void *) ttq;
+	struct jb_packet *cp = p;
 
-	mutex_unlock(&jb->lock);
-	rwlock_unlock_r(&jb->call->master_lock);
+	RWLOCK_R(&jb->call->master_lock);
+	LOCK(&jb->lock);
 
-	__jb_send_later(ttq, p);
+	if (!cp->mp.stream->jb) {
+		// destroyed
+		jb_packet_free(&cp);
+		return;
+	}
 
-	rwlock_lock_r(&jb->call->master_lock);
-	mutex_lock(&jb->lock);
-};
+	__jb_send_now(ttq, p);
+}
+
 static void __jb_free(void *p) {
 	struct jitter_buffer *jb = p;
 	jitter_buffer_free(&jb);
@@ -612,8 +617,7 @@ void jitter_buffer_free(struct jitter_buffer **jbp) {
 	ilog(LOG_DEBUG, "freeing jitter_buffer");
 
 	mutex_destroy(&(*jbp)->lock);
-	if ((*jbp)->call)
-		obj_put((*jbp)->call);
+	obj_release((*jbp)->call);
 }
 
 void jb_packet_free(struct jb_packet **jbp) {
