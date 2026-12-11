@@ -135,6 +135,25 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 	rwlock_lock_r(&c->master_lock);
 	log_info_call(c);
 
+	int64_t unidir_check_us = c->unidirectional_timeout_override_us > 0
+		? c->unidirectional_timeout_override_us
+		: atomic_get_na(&rtpe_config.unidirectional_timeout_us);
+	bool unidir_enabled = c->unidirectional_timeout_enabled && unidir_check_us > 0;
+	bool any_stream_idle_unidir = false;
+
+	/* No unidirectional timeout while any party is on hold (sendonly or
+	 * inactive): one-way or no media is expected then, and can't be told
+	 * apart from a dead direction by the packets alone. This covers the
+	 * whole call, not only the held direction. Needs the master lock. */
+	if (unidir_enabled) {
+		IQUEUE_FOREACH(&c->monologues, ml) {
+			if (call_ml_held_media(ml)) {
+				unidir_enabled = false;
+				break;
+			}
+		}
+	}
+
 	// final timeout applicable to all calls (own and foreign)
 	int64_t final_timeout = atomic_get_na(&rtpe_config.final_timeout_us);
 	if (final_timeout && rtpe_now >= (c->created + final_timeout)) {
@@ -178,6 +197,30 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 
 		if (!ps->media)
 			continue;
+
+		/* Unidirectional timeout: a receiving RTP stream silent for
+		 * longer than the timeout, unless its RTCP stream has seen
+		 * packets within the timeout (an endpoint using DTX or muted
+		 * still sends RTCP). With rtcp-mux there is no RTCP sibling and
+		 * RTCP already counts for the RTP stream itself. */
+		if (unidir_enabled && !any_stream_idle_unidir
+				&& PS_ISSET(ps, FILLED)
+				&& MEDIA_ISSET(ps->media, RECV)
+				&& !PS_ISSET(ps, RTCP)
+				&& timestamp > 0
+				&& rtpe_now > timestamp
+				&& (rtpe_now - timestamp) > unidir_check_us) {
+			bool rtcp_fresh = false;
+			struct packet_stream *rtcp_ps = ps->rtcp_sibling;
+			if (rtcp_ps) {
+				int64_t rtcp_ts = packet_stream_last_packet(rtcp_ps);
+				if (rtcp_ts > 0 && rtpe_now > rtcp_ts
+						&& (rtpe_now - rtcp_ts) <= unidir_check_us)
+					rtcp_fresh = true;
+			}
+			if (!rtcp_fresh)
+				any_stream_idle_unidir = true;
+		}
 
 		g_autoptr(stream_fd) sfd = NULL;
 
@@ -268,7 +311,12 @@ no_sfd:
 		}
 	}
 
-	if (recv_good) {
+	/* Unidirectional timeout overrides the recv_good early-exit: even if
+	 * one stream is active, an idle sibling forces teardown when the
+	 * per-call flag is set. */
+	bool unidir_fire = unidir_enabled && any_stream_idle_unidir;
+
+	if (recv_good && !unidir_fire) {
 		if (IS_FOREIGN_CALL(c))
 			goto out;
 
@@ -282,12 +330,16 @@ no_sfd:
 	if (c->ml_deleted_us)
 		goto out;
 
+	if (unidir_fire)
+		tmp_t_reason = UNIDIRECTIONAL_TIMEOUT;
+
 	IQUEUE_FOREACH(&c->monologues, ml) {
 		ml->terminated = rtpe_now;
 		ml->term_reason = tmp_t_reason;
 	}
 
-	ilog(LOG_INFO, "Closing call due to timeout");
+	ilog(LOG_INFO, "Closing call due to %s",
+			unidir_fire ? "unidirectional media timeout" : "timeout");
 
 timeout:
 	hlp->del_timeout = g_slist_prepend(hlp->del_timeout, obj_get(c));
@@ -4603,10 +4655,10 @@ struct media_subscription *call_ml_get_top_ms(struct call_monologue *ml) {
 }
 
 /**
- * Checks if any present audio medias are sendonly/inactive.
+ * Returns the first present audio media that is sendonly/inactive, or NULL.
  * Should only be used when medias are already initialized with flags.
  */
-bool call_ml_sendonly_inactive(struct call_monologue *ml) {
+struct call_media *call_ml_held_media(struct call_monologue *ml) {
 	for (int i = 0; i < ml->medias->len; i++)
 	{
 		struct call_media * media = ml->medias->pdata[i];
@@ -4616,15 +4668,25 @@ bool call_ml_sendonly_inactive(struct call_monologue *ml) {
 		 * sendonly: !MEDIA_ISSET(media, SEND) && MEDIA_ISSET(media, RECV)
 		 * inactive: !MEDIA_ISSET(media, SEND) && !MEDIA_ISSET(media, RECV)
 		 */
-		if (!MEDIA_ISSET(media, SEND)) {
-			if (!MEDIA_ISSET(media, RECV))
-				ilog(LOG_DEBUG, "Coming SDP offer puts on hold using inactive type.");
-			else
-				ilog(LOG_DEBUG, "Coming SDP offer puts on hold using sendonly type.");
-			return true;
-		}
+		if (!MEDIA_ISSET(media, SEND))
+			return media;
 	}
-	return false;
+	return NULL;
+}
+
+/**
+ * Checks if any present audio medias are sendonly/inactive.
+ * Should only be used when medias are already initialized with flags.
+ */
+bool call_ml_sendonly_inactive(struct call_monologue *ml) {
+	struct call_media *media = call_ml_held_media(ml);
+	if (!media)
+		return false;
+	if (!MEDIA_ISSET(media, RECV))
+		ilog(LOG_DEBUG, "Coming SDP offer puts on hold using inactive type.");
+	else
+		ilog(LOG_DEBUG, "Coming SDP offer puts on hold using sendonly type.");
+	return true;
 }
 
 /* called with call->master_lock held in W */

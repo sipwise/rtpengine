@@ -148,6 +148,7 @@ include ../lib/common.Makefile
 	daemon-tests-redis-repair-ids \
 	daemon-tests-redis-resync \
 	daemon-tests-redis-tls \
+	daemon-tests-xmlrpc-callback \
 	#
 
 TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
@@ -255,6 +256,7 @@ daemon-tests: \
 	daemon-tests-redis-repair-ids \
 	daemon-tests-redis-resync \
 	daemon-tests-redis-tls \
+	daemon-tests-xmlrpc-callback \
 	#
 
 daemon-test-deps:	tests-preload.so
@@ -262,6 +264,9 @@ daemon-test-deps:	tests-preload.so
 
 daemon-tests-main:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests.pl
+
+daemon-tests-xmlrpc-callback:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-xmlrpc-callback.pl
 
 daemon-tests-rollback:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-rollback.pl

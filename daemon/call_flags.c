@@ -260,6 +260,21 @@ INLINE const char *ng_sdp_media_remove(const ng_parser_t *parser, sdp_ng_flags *
 	return parser->list_iter(parser, value, ng_sdp_media_remove_iter, NULL, flags);
 }
 
+/* "unidirectional-timeout=SECS": "s" is the value. The feature stays enabled
+ * with an invalid value, using --unidirectional-timeout. */
+static const char *ng_unidir_timeout_val(str *s, unsigned int idx, helper_arg arg) {
+	sdp_ng_flags *out = arg.flags;
+	out->unidirectional_timeout = true;
+	int secs = str_to_i(s, -1);
+	if (secs > 0)
+		out->unidirectional_timeout_s = secs;
+	else
+		ilog(LOG_WARN, "Ignoring invalid 'unidirectional-timeout' value '" STR_FORMAT "' "
+				"(expected a positive number of seconds), using the default",
+				STR_FMT(s));
+	return NULL;
+}
+
 static const char *ng_el_option(str *s, unsigned int idx, helper_arg arg) {
 	sdp_ng_flags *out = arg.flags;
 	switch (__csh_lookup(s)) {
@@ -1014,6 +1029,10 @@ const char *call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("unidirectional"):
 			out->unidirectional = true;
 			break;
+		case CSH_LOOKUP("unidirectional-timeout"):
+		case CSH_LOOKUP("unidirectional timeout"):
+			out->unidirectional_timeout = true;
+			break;
 		case CSH_LOOKUP("unsubscribe"):
 			out->unsubscribe = true;
 			break;
@@ -1026,6 +1045,12 @@ const char *call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 
 		default:
 			/* handle values aliases from other dictionaries */
+
+			/* per-call value of --unidirectional-timeout */
+			if (call_ng_flags_prefix(s, "unidirectional-timeout=", ng_unidir_timeout_val, out))
+				return NULL;
+			if (call_ng_flags_prefix(s, "unidirectional timeout=", ng_unidir_timeout_val, out))
+				return NULL;
 
 			if (call_ng_flags_prefix(s, "endpoint-learning-", ng_el_option, out))
 				return NULL;
