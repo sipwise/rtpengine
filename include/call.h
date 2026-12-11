@@ -34,6 +34,7 @@ enum termination_reason {
 	SILENT_TIMEOUT=4,
 	FINAL_TIMEOUT=5,
 	OFFER_TIMEOUT=6,
+	UNIDIRECTIONAL_TIMEOUT=7,
 };
 
 enum tag_type {
@@ -827,6 +828,8 @@ struct call {
 	unsigned char		tos;
 	str			created_from;
 	str			xmlrpc_callback;
+	bool			unidirectional_timeout_enabled;
+	int64_t			unidirectional_timeout_override_us;  /* 0 = use rtpe_config global */
 	endpoint_t		dtmf_log_dest;
 
 	int			redis_hosted_db;
@@ -888,6 +891,7 @@ __attribute__((nonnull(1)))
 void unsubscribe_all_from_monologue(struct call_monologue *ml);
 
 struct media_subscription *call_ml_get_top_ms(struct call_monologue *ml);
+struct call_media *call_ml_held_media(struct call_monologue *ml);
 bool call_ml_sendonly_inactive(struct call_monologue *ml);
 struct media_subscription *call_media_get_top_ms(struct call_media *cm);
 struct media_subscription *call_get_media_subscription(subscription_ht ht, struct call_media *cm);

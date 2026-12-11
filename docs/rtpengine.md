@@ -297,6 +297,16 @@ at the command line. See the __\-\-config-file__ option below for details.
     but no __answer__.
     Defaults to 3600 (one hour).
 
+- __\-\-unidirectional-timeout=__*SECS*
+
+    The default timeout (in seconds) for calls that have the
+    __unidirectional-timeout__ flag set in the __ng__ protocol: such a call
+    is closed as soon as any one direction of its RTP media has received
+    nothing (RTP or RTCP) for this long, even if the other direction is
+    still active. The termination reason is then __UNIDIRECTIONAL\_TIMEOUT__.
+    Calls without the flag are not affected, and the flag can also give its
+    own value. Defaults to 0 (disabled, unless the flag gives a value).
+
 - __-p__, __\-\-pidfile=__*FILE*
 
     Specifies a path and file name to write the daemon's PID number to.
