@@ -3928,8 +3928,6 @@ out:
 
 
 static void __stream_fd_readable(struct packet_handler_ctx *phc) {
-	struct stream_fd *sfd = phc->mp.sfd;
-
 	if (phc->mp.tv < 0) {
 		// kernel-handled RTCP
 		phc->kernel_handled = true;
@@ -3937,13 +3935,8 @@ static void __stream_fd_readable(struct packet_handler_ctx *phc) {
 		phc->mp.tv *= -1;
 	}
 
-	int ret;
-	if (sfd->stream && sfd->stream->jb) {
-		ret = buffer_packet(&phc->mp, &phc->s);
-		if (ret == 1)
-			ret = stream_packet(phc);
-	}
-	else
+	int ret = buffer_packet(&phc->mp, &phc->s);
+	if (ret == 1)
 		ret = stream_packet(phc);
 
 	if (G_UNLIKELY(ret < 0))
