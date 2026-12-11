@@ -393,7 +393,7 @@ int buffer_packet(struct media_packet *mp, const str *s) {
 	mp->stream = mp->sfd->stream;
 	mp->media = mp->stream->media;
 
-	struct jitter_buffer *jb = mp->stream->jb;
+	struct jitter_buffer *jb = mp->stream ? mp->stream->jb : NULL;
 	if (!jb || jb->disabled || !PS_ISSET(mp->sfd->stream, RTP))
 		goto end;
 
