@@ -62,6 +62,9 @@
 #include "bufferpool.h"
 #include "uring.h"
 #include "ng_client.h"
+#ifdef HAVE_LIBVALKEY
+#include "redis_cluster.h"
+#endif
 
 
 
@@ -735,6 +738,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 	int redis_sentinel_interval = -1;
 	int redis_resync_delete_window = -1;
 	int redis_resync_delete_max = -1;
+	g_autoptr(char) valkey_cluster_str = NULL;
 	g_autoptr(char) log_facility_cdr_s = NULL;
 	g_autoptr(char) log_facility_rtcp_s = NULL;
 	g_autoptr(char) log_facility_dtmf_s = NULL;
@@ -856,6 +860,11 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "redis-tcp-keepalive-time",0,0,G_OPTION_ARG_INT,&rtpe_config.redis_tcp_keepalive_time,"Positive value sets tcp_keepalive_time for redis connections", "INT" },
 		{ "redis-tcp-keepalive-intvl",0,0,G_OPTION_ARG_INT,&rtpe_config.redis_tcp_keepalive_intvl,"Set tcp_keepalive_intvl for redis connections", "INT" },
 		{ "redis-tcp-keepalive-probes",0,0,G_OPTION_ARG_INT,&rtpe_config.redis_tcp_keepalive_probes,"Set tcp_keepalive_probes for redis connections", "INT" },
+#ifdef HAVE_LIBVALKEY
+		{ "valkey-cluster", 0, 0, G_OPTION_ARG_STRING,	&valkey_cluster_str,	"Store calls in a Valkey/Redis cluster, given by one or more seed nodes",	"IP:PORT[,IP:PORT...]/INT" },
+		{ "valkey-cluster-auth", 0, 0, G_OPTION_ARG_STRING,	&rtpe_config.valkey_cluster_auth,	"Password for the Valkey cluster",	"PW" },
+		{ "valkey-cluster-retries", 0, 0, G_OPTION_ARG_INT,	&rtpe_config.valkey_cluster_retries,	"Retries of a failed Valkey cluster command, with backoff, e.g. during a failover",	"INT" },
+#endif
 
 #if 0
 		// temporarily disabled, see discussion on https://github.com/sipwise/rtpengine/commit/2ebf5a1526c1ce8093b3011a1e23c333b3f99400
@@ -1399,6 +1408,30 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 	else if (redis_resync_delete_window != -1 || redis_resync_delete_max != -1)
 		die("--redis-resync-delete-window or --redis-resync-delete-max is set, "
 				"but not --redis-resync-on-master-change");
+
+	if (valkey_cluster_str) {
+		if (redisps || redisps_write || redisps_subscribe || redis_sentinels
+				|| rtpe_config.redis_repair_writes || rtpe_config.redis_resync_on_master_change)
+			die("--valkey-cluster cannot be combined with --redis, --redis-write, --redis-subscribe, "
+					"--redis-sentinel, --redis-repair-writes or --redis-resync-on-master-change");
+
+		char *sl = strrchr(valkey_cluster_str, '/');
+		if (!sl || !sl[1])
+			die("Invalid Valkey cluster [IP:PORT,...]/INT '%s' (--valkey-cluster)", valkey_cluster_str);
+		*sl = '\0';
+		char *end;
+		long db = strtol(sl + 1, &end, 10);
+		if (*end || db < 0 || db > INT_MAX)
+			die("Invalid Valkey cluster database number '%s' (--valkey-cluster)", sl + 1);
+		rtpe_config.valkey_cluster_db = db;
+		rtpe_config.valkey_cluster_nodes = g_strdup(valkey_cluster_str);
+
+		if (!rtpe_config.valkey_cluster_auth) {
+			const char *env_auth = getenv("RTPENGINE_VALKEY_CLUSTER_AUTH_PW");
+			if (env_auth)
+				rtpe_config.valkey_cluster_auth = g_strdup(env_auth);
+		}
+	}
 
 	if (rtpe_config.fmt < 0 || rtpe_config.fmt > 2)
 		die("Invalid XMLRPC format");
@@ -2085,6 +2118,11 @@ static void create_everything(void) {
 			rtpe_redis_write = rtpe_redis;
 	}
 
+#ifdef HAVE_LIBVALKEY
+	if (valkey_cluster_init() < 0)
+		die("Cannot start up without running Valkey cluster! See also NO_REDIS_REQUIRED parameter.");
+#endif
+
 	daemonize();
 	wpidfile();
 
@@ -2119,6 +2157,16 @@ static void create_everything(void) {
 
 
 static void do_redis_restore(void) {
+#ifdef HAVE_LIBVALKEY
+	if (rtpe_valkey_cluster) {
+		int64_t start = now_us();
+		if (valkey_cluster_restore(rtpe_valkey_cluster, false))
+			die("Refusing to continue without working Valkey cluster database");
+		ilog(LOG_INFO, "Valkey cluster restore time = %.0lf ms",
+				(double) (now_us() - start) / 1000.0);
+		return;
+	}
+#endif
 	if (!rtpe_redis)
 		return;
 
@@ -2251,6 +2299,11 @@ int main(int argc, char **argv) {
 	if (rtpe_redis_sentinel)
 		thread_create_detach(redis_sentinel_loop, rtpe_redis_sentinel, "redis sentinel");
 
+#ifdef HAVE_LIBVALKEY
+	if (rtpe_valkey_cluster)
+		thread_create_detach(valkey_cluster_notify_loop, NULL, "valkey notify");
+#endif
+
 	do_redis_restore();
 
 	if (graphite_is_enabled())
@@ -2348,6 +2401,9 @@ int main(int argc, char **argv) {
 	redis_close(rtpe_redis_notify);
 	redis_sentinel_free(rtpe_redis_sentinel);
 	rtpe_redis_sentinel = NULL;
+#ifdef HAVE_LIBVALKEY
+	valkey_cluster_stop();
+#endif
 	redis_tls_free();
 
 	free_prefix();

@@ -81,7 +81,6 @@ gen-pkgconf-flags NCURSESW            ncursesw
 gen-pkgconf-flags OPENSSL             openssl
 gen-pkgconf-flags OPUS                opus
 gen-pkgconf-flags LIBJWT              libjwt
-gen-pkgconf-flags LIBHIREDIS          hiredis
 gen-pkgconf-flags LIBPCAP             libpcap
 
 if [ "${with_transcoding:-yes}" = yes ]; then
@@ -99,10 +98,24 @@ if pkg-config --exists libmosquitto; then
   echo "CFLAGS_MQTT += -DHAVE_MQTT"
 fi
 
-# hiredis 1.0 or newer: TLS to Redis
-if pkg-config --exists hiredis_ssl; then
-  gen-pkgconf-flags LIBHIREDIS_SSL    hiredis_ssl
-  echo "CFLAGS_LIBHIREDIS_SSL += -DHAVE_HIREDIS_SSL"
+# Either libvalkey (preferred, adds --valkey-cluster) or hiredis, never both:
+# both export freeReplyObject() and friends. include/redis_compat.h maps the
+# hiredis names used by the Redis code to libvalkey.
+if pkg-config --exists valkey; then
+  gen-pkgconf-flags LIBVALKEY         valkey
+  echo "CFLAGS_LIBVALKEY += -DHAVE_LIBVALKEY"
+  # TLS to Redis: libvalkey provides the hiredis_ssl API, see redis_compat.h
+  if pkg-config --exists valkey_tls; then
+    gen-pkgconf-flags LIBVALKEY_TLS   valkey_tls
+    echo "CFLAGS_LIBVALKEY_TLS += -DHAVE_LIBVALKEY_TLS -DHAVE_HIREDIS_SSL"
+  fi
+else
+  gen-pkgconf-flags LIBHIREDIS        hiredis
+  # hiredis 1.0 or newer: TLS to Redis
+  if pkg-config --exists hiredis_ssl; then
+    gen-pkgconf-flags LIBHIREDIS_SSL  hiredis_ssl
+    echo "CFLAGS_LIBHIREDIS_SSL += -DHAVE_HIREDIS_SSL"
+  fi
 fi
 
 # look for libsystemd

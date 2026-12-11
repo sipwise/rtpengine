@@ -1,6 +1,5 @@
 #include "redis.h"
 #include <stdio.h>
-#include <hiredis/hiredis.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -8,9 +7,6 @@
 #include <stdarg.h>
 #include <ctype.h>
 #include <glib.h>
-#include <hiredis/hiredis.h>
-#include <hiredis/async.h>
-#include <hiredis/adapters/libevent.h>
 #include <event2/thread.h>
 #include <stdlib.h>
 #include <glib-object.h>
@@ -37,7 +33,6 @@
 #include "redis_sentinel.h"
 
 #ifdef HAVE_HIREDIS_SSL
-#include <hiredis/hiredis_ssl.h>
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/x509v3.h>
@@ -59,6 +54,16 @@ struct redis		*rtpe_redis;
 struct redis		*rtpe_redis_write;
 struct redis		*rtpe_redis_write_disabled;
 struct redis		*rtpe_redis_notify;
+
+/* set by an alternative backend (the Valkey cluster), which then takes the
+ * writes and deletions of calls instead of the connections above */
+static void (*cluster_update_hook)(call_t *);
+static void (*cluster_delete_hook)(call_t *);
+
+void redis_register_cluster(void (*update_fn)(call_t *), void (*delete_fn)(call_t *)) {
+	cluster_update_hook = update_fn;
+	cluster_delete_hook = delete_fn;
+}
 
 
 static __thread const ng_parser_t *redis_parser = &ng_parser_json;
@@ -124,7 +129,7 @@ static cond_t redis_ports_release_cond = COND_STATIC_INIT;
 static int redis_ports_release_balance = 0; // negative = releasers, positive = allocators
 
 static int redis_check_conn(struct redis *r);
-static void json_restore_call(struct redis *r, const str *id, bool foreign);
+static void json_restore_call(struct redis *r, const str *id, bool foreign, const str *record);
 static int redis_connect(struct redis *r, int wait, bool resolve);
 static int json_build_ssrc(struct call_media *, parser_arg arg);
 
@@ -730,7 +735,7 @@ void on_redis_notification(redisAsyncContext *actx, void *reply, void *privdata)
 	        mutex_unlock(&r->lock);
 
 		// unlock before restoring calls to avoid deadlock in case err happens
-		json_restore_call(r, &callid, true);
+		json_restore_call(r, &callid, true, NULL);
 
 	        mutex_lock(&r->lock);
 	}
@@ -2713,8 +2718,10 @@ static void redis_parsed_record_free(struct redis_parsed_record *p) {
 		arena_free(&p->benc);
 }
 
-static void json_restore_call(struct redis *r, const str *callid, bool foreign) {
-	redisReply* rr_jsonStr;
+/* "record", if given, is the call's data as already read from the database
+ * (by the Valkey cluster backend, with "r" NULL); otherwise it is read from "r" */
+static void json_restore_call(struct redis *r, const str *callid, bool foreign, const str *record) {
+	redisReply* rr_jsonStr = NULL;
 	struct redis_hash call;
 	struct redis_list tags, sfds, streams, medias, maps;
 	call_t *c = NULL;
@@ -2725,21 +2732,28 @@ static void json_restore_call(struct redis *r, const str *callid, bool foreign) 
 	int i;
 	atomic64 a64;
 	struct redis_parsed_record parsed = {0};
+	str data;
 
-	mutex_lock(&r->lock);
-	rr_jsonStr = redis_get(r, REDIS_REPLY_STRING, "GET " PB, PBSTR(callid));
-	mutex_unlock(&r->lock);
+	if (!record) {
+		mutex_lock(&r->lock);
+		rr_jsonStr = redis_get(r, REDIS_REPLY_STRING, "GET " PB, PBSTR(callid));
+		mutex_unlock(&r->lock);
+	}
 
 	bool must_release_pop = true;
 	redis_ports_release_push(false);
 
 	err = "could not retrieve JSON data from redis";
-	if (!rr_jsonStr)
+	if (record)
+		data = *record;
+	else if (rr_jsonStr)
+		data = STR_LEN(rr_jsonStr->str, rr_jsonStr->len);
+	else
 		goto err1;
 
 	parser_arg root = {0};
 
-	err = redis_parse_record(&STR_LEN(rr_jsonStr->str, rr_jsonStr->len), &root, &parsed);
+	err = redis_parse_record(&data, &root, &parsed);
 	if (err)
 		goto err1;
 
@@ -2888,8 +2902,9 @@ err1:
 	if (rr_jsonStr)
 		freeReplyObject(rr_jsonStr);
 	if (err) {
-		mutex_lock(&r->lock);
-		if (!r->reconnecting && r->ctx && r->ctx->err)
+		if (r)
+			mutex_lock(&r->lock);
+		if (r && !r->reconnecting && r->ctx && r->ctx->err)
 			rlog(LOG_WARNING, "Failed to restore call ID '" STR_FORMAT_M "' from Redis: %s (%s)",
 					STR_FMT_M(callid),
 					err, r->ctx->errstr);
@@ -2897,7 +2912,8 @@ err1:
 			rlog(LOG_WARNING, "Failed to restore call ID '" STR_FORMAT_M "' from Redis: %s",
 					STR_FMT_M(callid),
 					err);
-		mutex_unlock(&r->lock);
+		if (r)
+			mutex_unlock(&r->lock);
 		if (c) {
 			// not yet flagged foreign, but redis_hosted_db may already be the
 			// owner's DB: keep call_destroy() from deleting the owner's key
@@ -2911,8 +2927,10 @@ err1:
 		must_release_pop = false;
 
 		// a foreign call's key is its owner's; ours is deleted in our own
-		// DB (the notification connection has the last notification's DB)
-		if (!foreign) {
+		// DB (the notification connection has the last notification's DB).
+		// Without "r" (the Valkey cluster backend read the record), the key
+		// is not deleted here.
+		if (!foreign && r) {
 			mutex_lock(&rtpe_redis_write->lock);
 
 			// as in redis_do_delete(): a reconnect is waited for
@@ -2930,6 +2948,10 @@ err1:
 	if (must_release_pop)
 		redis_ports_release_pop(false);
 	log_info_reset();
+}
+
+void redis_call_deserialize(const str *data, const str *callid, bool foreign) {
+	json_restore_call(NULL, callid, foreign, data);
 }
 
 struct thread_ctx {
@@ -2951,7 +2973,7 @@ static void restore_thread(void *call_p, void *ctx_p) {
 	mutex_unlock(&ctx->r_m);
 
 	rtpe_now = now_us();
-	json_restore_call(r, &callid, ctx->foreign);
+	json_restore_call(r, &callid, ctx->foreign, NULL);
 
 	mutex_lock(&ctx->r_m);
 	g_queue_push_tail(&ctx->r_q, r);
@@ -4090,7 +4112,19 @@ err:
 	return -1;
 }
 
+str redis_call_serialize(call_t *c, arena_t *buf, void **to_free) {
+	ng_parser_ctx_t ctx;
+	redis_format_parsers[rtpe_config.redis_format]->init(&ctx, buf);
+	return redis_encode_json(&ctx, c, to_free);
+}
+
 void redis_update_onekey(call_t *c, struct redis *r) {
+	if (cluster_update_hook) {
+		// as below: not a call that has been destroyed meanwhile
+		if (redis_call_live(c))
+			cluster_update_hook(c);
+		return;
+	}
 	if (!r)
 		return;
 	if (IS_FOREIGN_CALL(c))
@@ -4181,6 +4215,13 @@ err:
 
 /* must be called lock-free */
 void redis_delete(call_t *c, struct redis *r) {
+	if (cluster_delete_hook) {
+		// as in redis_do_delete(): a new call with the same ID owns the key now
+		if (!IS_FOREIGN_CALL(c) && c->redis_hosted_db >= 0
+				&& !redis_key_taken(&c->callid, c, c->redis_hosted_db))
+			cluster_delete_hook(c);
+		return;
+	}
 	if (IS_FOREIGN_CALL(c)) {
 		redis_repair_done(c);	// marked while it was own
 		return;

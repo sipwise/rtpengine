@@ -80,6 +80,11 @@ LDLIBS += $(LDLIBS_MQTT)
 CFLAGS += $(CFLAGS_LIBHIREDIS_SSL)
 LDLIBS += $(LDLIBS_LIBHIREDIS_SSL)
 
+CFLAGS += $(CFLAGS_LIBVALKEY)
+CFLAGS += $(CFLAGS_LIBVALKEY_TLS)
+LDLIBS += $(LDLIBS_LIBVALKEY)
+LDLIBS += $(LDLIBS_LIBVALKEY_TLS)
+
 COMMONOBJS := ../lib/str.o ../lib/auxlib.o ../lib/rtplib.o ../lib/loglib.o ../lib/ssllib.o
 
 include ../lib/common.Makefile

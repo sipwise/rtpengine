@@ -819,7 +819,8 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
     __\-\-redis-tls-server-name__. A refused certificate or a handshake that
     times out is a failed connection; with no __\-\-redis-cmd-timeout__,
     __\-\-redis-connect-timeout__ bounds the handshake. These options are
-    only available in a build with __hiredis\_ssl__ (hiredis 1.0 or newer).
+    only available in a build with __hiredis\_ssl__ (hiredis 1.0 or newer)
+    or with __libvalkey\_tls__. They apply to __\-\-valkey-cluster__ too.
 
     With __\-\-redis-sentinel__, the Sentinels and the role checks of the
     masters they name use TLS too, with the same files: a Sentinel's
@@ -856,6 +857,47 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
     __intvl__ is the time in seconds between keepalives, and __probes__ is the
     number of keepalive probes that are sent before the connection is deemed
     dead. The defaults are 1 and 3 respectively.
+
+- __\-\-valkey-cluster=__*IP*:*PORT*\[,*IP*:*PORT*...\]/*INT*
+
+    Stores the calls in a Valkey (or Redis) Cluster instead of a single Redis
+    server. The listed nodes are only used to discover the cluster; the
+    calls are written to the masters that own their keys, a failover is
+    followed, and the calls are restored at startup from all masters. The
+    keyspace notifications of all masters are subscribed to (the servers need
+    __notify-keyspace-events__ with at least __K$g__), so that the calls of
+    other instances using the same cluster and database are taken over as
+    foreign calls, as with __\-\-redis-subscribe__.
+
+    *INT* is the database number, which must be 0 unless the cluster supports
+    more than one database (Valkey 9.0 or newer with __cluster-databases__).
+    The data format is the same as with __\-\-redis__, and so are
+    __\-\-redis-expires__, __\-\-redis-format__,
+    __\-\-redis-num-threads__, __\-\-redis-cmd-timeout__,
+    __\-\-redis-connect-timeout__, __\-\-redis-allowed-errors__,
+    __\-\-redis-disable-time__, __\-\-no-redis-required__ and the TLS options
+    __\-\-redis-cafile__ etc., with which the certificate of each node must
+    match its address as the cluster gives it, or
+    __\-\-redis-tls-server-name__.
+
+    This option cannot be combined with __\-\-redis__, __\-\-redis-write__,
+    __\-\-redis-subscribe__, __\-\-redis-sentinel__,
+    __\-\-redis-repair-writes__ or __\-\-redis-resync-on-master-change__.
+    It is only available in a build with the *libvalkey* library, which then
+    replaces *hiredis* for all Redis connections.
+
+- __\-\-valkey-cluster-auth=__*PW*
+
+    The password for the cluster nodes. It can also be given in the
+    environment variable __RTPENGINE\_VALKEY\_CLUSTER\_AUTH\_PW__.
+
+- __\-\-valkey-cluster-retries=__*INT*
+
+    How often a cluster command that failed because a node could not be
+    reached or the cluster was down is retried, after a pause of 1, 2, then
+    3 seconds each, reconnecting to the cluster every time, so that a write
+    survives a failover. The retries are made in the thread that wrote or
+    deleted the call. The default value is 5.
 
 - __-b__, __\-\-b2b-url=__*STRING*
 
