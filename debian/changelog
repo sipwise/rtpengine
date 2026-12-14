@@ -1,3 +1,22 @@
+ngcp-rtpengine (26.0.1.32+0~mr26.0.1.32) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [af60fe8] MT#55283 add missing lock
+  * [41674f3] MT#55283 add locking to streambuf_stream
+  * [78803a7] MT#55283 protect NG callbacks from closed sockets
+  * [f907255] MT#55283 additional streambuf locking
+  * [3f09cdc] MT#55283 missing lock in notify_tcp_client
+  * [8db5399] MT#55283 fix double lock
+  * [7c24479] MT#55283 fix incorrect listener cleanups
+  * [f2e1cc4] MT#55283 streamline/fix NG listener init & shutdwn
+  * [58ec8e3] MT#55283 use correct SDES ctx when bundled
+  * [7e1dd0a] MT#55283 unkernelize linked streams on SSRC change
+
+  [ Idan Freiberg ]
+  * [9b672e9] MT#55283 kernel-module: pass CC to the nft_expr_ops compile test
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 14 Dec 2026 20:36:28 +0100
+
 ngcp-rtpengine (26.0.1.31+0~mr26.0.1.31) unstable; urgency=medium
 
   [ Richard Fuchs ]
