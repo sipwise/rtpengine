@@ -1037,6 +1037,12 @@ static void __fill_stream(struct packet_stream *ps, const struct endpoint *epp, 
 			&& !ice_ufrag_cmp(media->ice_agent, &sp->ice_ufrag))
 		return;
 
+	if (endpoint_is_denied(&ep)) {
+		ilog(LOG_DEBUG | LOG_FLAG_LIMIT, "Ignoring explicitly denied endpoint %s",
+				endpoint_print_buf(&ep));
+		return;
+	}
+
 	if (!MEDIA_ISSET(media, ICE)) {
 		if (PS_ISSET(ps, FILLED) && ps->selected_sfd
 				&& ep.address.family != ps->selected_sfd->socket.family)
