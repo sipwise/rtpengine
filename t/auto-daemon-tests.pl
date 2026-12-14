@@ -12,7 +12,7 @@ use POSIX;
 
 
 autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1 -i 2001:db8:4321::1
-			-n 2223 -c 12345 -f -L 7 -E -u 2222 --silence-detect=1 --log-level-internals=7
+			-n 127.0.0.1:2223 -f -L 7 -E -u 2222 --silence-detect=1 --log-level-internals=7
 			--endpoint-learning=delayed))
 		or die;
 
@@ -39,6 +39,46 @@ my ($sock_a, $sock_b, $sock_c, $sock_d, $port_a, $port_b, $ssrc, $ssrc_b, $resp,
 	$srtp_ctx_a, $srtp_ctx_b, $srtp_ctx_a_rev, $srtp_ctx_b_rev, $ufrag_a, $ufrag_b,
 	@ret1, @ret2, @ret3, @ret4, $srtp_key_a, $srtp_key_b, $ts, $seq, $has_recv, $tmp_blob,
 	$pwd_a, $pwd_b, $packet, $tid, $ttr);
+
+
+
+
+($sock_a) = new_call([qw(198.51.100.16 6490)]);
+
+($port_a) = offer('loopback', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+c=IN IP4 127.0.0.1
+t=0 0
+m=audio 2223 udptl 0
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+t=0 0
+m=audio PORT udptl 0
+c=IN IP4 203.0.113.1
+SDP
+
+answer('loopback', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+c=IN IP4 198.51.100.16
+t=0 0
+m=audio 6490 udptl 0
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+t=0 0
+m=audio PORT udptl 0
+c=IN IP4 203.0.113.1
+SDP
+
+snd($sock_a, $port_a, 'foobar d7:command4:pinge');
+rcv_no($sock_a);
 
 
 
