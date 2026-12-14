@@ -764,6 +764,7 @@ struct call {
 	int64_t			created;
 	int64_t			destroyed;
 	int64_t			last_signal_us;
+	unsigned int		signal_seq;	// bumped on every signalling event, used by heuristic endpoint learning
 	int64_t			deleted_us;
 	int64_t			ml_deleted_us;
 	unsigned char		tos;
