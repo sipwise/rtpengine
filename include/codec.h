@@ -277,7 +277,7 @@ uint64_t codec_last_dtmf_event(struct codec_ssrc_handler *ch);
 uint64_t codec_encoder_pts(struct codec_ssrc_handler *ch, struct ssrc_entry_call *);
 void codec_decoder_skip_pts(struct codec_ssrc_handler *ch, uint64_t);
 uint64_t codec_decoder_unskip_pts(struct codec_ssrc_handler *ch);
-void codec_tracker_update(struct codec_store *, struct codec_store *);
+void codec_tracker_update(struct codec_store *, struct codec_store *, bool may_add);
 void codec_handlers_stop(codec_handlers_q *, struct call_media *sink, bool clear_delay_buffer);
 void check_codec_list(supp_ht *supplemental_sinks, rtp_payload_type **pref_dest_codec,
 		struct call_media *sink);
@@ -320,7 +320,7 @@ INLINE void __codec_handlers_update(struct call_media *receiver, struct call_med
 {
 }
 INLINE void codec_handler_free(struct codec_handler **handler) { }
-INLINE void codec_tracker_update(struct codec_store *cs, struct codec_store *ocs) { }
+INLINE void codec_tracker_update(struct codec_store *cs, struct codec_store *ocs, bool may_add) { }
 INLINE void codec_handlers_stop(codec_handlers_q *q, struct call_media *sink, bool clear_delay_buffer) { }
 INLINE void ensure_codec_def(rtp_payload_type *pt, struct call_media *media) { }
 INLINE void check_codec_list(supp_ht *supplemental_sinks, rtp_payload_type **pref_dest_codec,

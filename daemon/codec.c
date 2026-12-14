@@ -5475,7 +5475,7 @@ static int ptr_cmp(const void *a, const void *b) {
 		return 1;
 	return 0;
 }
-void codec_tracker_update(struct codec_store *cs, struct codec_store *orig_cs) {
+void codec_tracker_update(struct codec_store *cs, struct codec_store *orig_cs, bool may_add) {
 	if (!cs)
 		return;
 	struct codec_tracker *sct = cs->tracker;
@@ -5545,7 +5545,7 @@ void codec_tracker_update(struct codec_store *cs, struct codec_store *orig_cs) {
 				}
 			}
 
-			if (!pt)
+			if (!pt && may_add)
 				pt = codec_add_payload_type(&pt_str, cs->media, NULL, NULL);
 			if (!pt)
 				continue;

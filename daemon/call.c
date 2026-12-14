@@ -2654,14 +2654,14 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 	codec_store_synthesise(&receiver->codecs, &sender->codecs);
 
 	// update supp codecs based on actions so far
-	codec_tracker_update(&receiver->codecs, &sp->codecs);
+	codec_tracker_update(&receiver->codecs, &sp->codecs, true);
 
 	// set up handlers
 	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!(flags->allow_asymmetric_codecs));
 
 	// updating the handlers may have removed some codecs, so run update the supp codecs again
-	codec_tracker_update(&receiver->codecs, &sp->codecs);
+	codec_tracker_update(&receiver->codecs, &sp->codecs, true);
 
 	// finally set up handlers again based on final results
 
@@ -2729,8 +2729,8 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs);
 
 	// updating the handlers may have removed some codecs, so run update the supp codecs again
-	codec_tracker_update(&receiver->codecs, NULL);
-	codec_tracker_update(&sender->codecs, NULL);
+	codec_tracker_update(&receiver->codecs, NULL, true);
+	codec_tracker_update(&sender->codecs, NULL, false);
 
 	// finally set up handlers again based on final results
 
