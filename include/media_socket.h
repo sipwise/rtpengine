@@ -396,6 +396,7 @@ struct local_intf *get_interface_address(const struct logical_intf *lif, sockfam
 struct local_intf *get_any_interface_address(const struct logical_intf *lif, sockfamily_t *fam);
 void interfaces_exclude_port(endpoint_t *);
 bool is_local_endpoint(const struct intf_address *addr, unsigned int port);
+bool endpoint_is_denied(const endpoint_t *e);
 const str *resolve_interface_from_peer_ip(const str *peer_ip);
 
 struct socket_port_link get_specific_port(unsigned int port,
