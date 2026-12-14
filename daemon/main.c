@@ -803,9 +803,11 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "nftables-stop",0, 0, G_OPTION_ARG_NONE,	&nftables_stop,			"Just remove nftables rules and exit", NULL },
 		{ "nftables-status",0, 0, G_OPTION_ARG_NONE,	&nftables_status,		"Check nftables rules, print result and exit", NULL },
 #endif
+#ifdef HAVE_TC_OFFLOAD
 		{ "tc-offload",	0, 0, G_OPTION_ARG_NONE,	&rtpe_config.tc_offload,	"Enable eBPF TC plaintext UDP offload", NULL },
 		{ "tc-offload-interfaces", 0, 0, G_OPTION_ARG_STRING, &rtpe_config.tc_offload_interfaces,
 										"Comma-separated interfaces for TC attach", "IFACES" },
+#endif
 		{ "interface",	'i', 0, G_OPTION_ARG_STRING_ARRAY,&if_a,	"Local interface for RTP",	"[NAME/]IP[!IP]"},
 		{ "interfaces-config",0,0, G_OPTION_ARG_STRING, &interfaces_config,	"Config section prefix for interfaces",			"STR"},
 		{ "templates", 0, 0,	G_OPTION_ARG_STRING,	&templates_section,	"Config section to read signalling templates from ",	"STR"},
@@ -1064,6 +1066,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 				{ 0 },
 			});
 
+#ifdef HAVE_TC_OFFLOAD
 	{
 		const char *env = getenv("RTPENGINE_TC_OFFLOAD");
 		if (env && env[0] && env[0] != '0' && strcasecmp(env, "false") && strcasecmp(env, "no"))
@@ -1072,6 +1075,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		if (env && env[0] && !rtpe_config.tc_offload_interfaces)
 			rtpe_config.tc_offload_interfaces = g_strdup(env);
 	}
+#endif
 
 	// default values, if not configured
 	if (rtpe_config.rec_method == NULL)

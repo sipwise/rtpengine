@@ -1,3 +1,5 @@
+#if defined(HAVE_TC_OFFLOAD) && defined(__linux__)
+
 #include "tc_offload.h"
 
 #include <errno.h>
@@ -7,6 +9,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+
 #include <glib.h>
 
 #include "auxlib.h"
@@ -15,21 +22,11 @@
 #include "main.h"
 #include "media_socket.h"
 #include "nft_rtpengine.h"
+#include "tc_bpf.h"
 
 #include "ebpf/rtpengine_tc.h"
 
-#if defined(HAVE_TC_OFFLOAD) && defined(__linux__)
-#define RTPE_TC_IMPL 1
-#include <arpa/inet.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include "tc_bpf.h"
-#endif
-
 static bool tc_active;
-
-#ifdef RTPE_TC_IMPL
 
 struct tc_synced {
 	uint64_t packets;
@@ -384,35 +381,6 @@ void tc_offload_sync_stats(struct packet_stream *stream) {
 	sync_flow_stats(stream, sfd, &key, false);
 }
 
-#else
-
-bool tc_offload_init(void) {
-	if (!rtpe_config.tc_offload)
-		return true;
-	ilog(LOG_ERR, "TC offload requested but build lacks Linux/libbpf "
-			"(rebuild with with_tc_offload=yes on Linux)");
-	return false;
-}
-
-void tc_offload_shutdown(void) {
-	tc_active = false;
-}
-
-bool tc_offload_add_stream(struct packet_stream *stream) {
-	(void) stream;
-	return false;
-}
-
-void tc_offload_del_stream(struct packet_stream *stream) {
-	(void) stream;
-}
-
-void tc_offload_sync_stats(struct packet_stream *stream) {
-	(void) stream;
-}
-
-#endif
-
 bool tc_offload_wanted(void) {
 	return rtpe_config.tc_offload;
 }
@@ -420,3 +388,5 @@ bool tc_offload_wanted(void) {
 bool tc_offload_is_active(void) {
 	return tc_active;
 }
+
+#endif

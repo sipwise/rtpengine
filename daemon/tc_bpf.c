@@ -3,7 +3,6 @@
 
 #include <errno.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
 
 #include <bpf/bpf.h>
@@ -24,9 +23,7 @@ static int flows_fd = -1;
 static int libbpf_print(enum libbpf_print_level level, const char *fmt, va_list ap) {
 	if (level >= LIBBPF_DEBUG)
 		return 0;
-	char buf[512];
-	vsnprintf(buf, sizeof(buf), fmt, ap);
-	ilog(LOG_DEBUG, "libbpf: %s", buf);
+	__vpilog(LOG_DEBUG, "libbpf: ", fmt, ap);
 	return 0;
 }
 
