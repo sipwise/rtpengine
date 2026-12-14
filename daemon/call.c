@@ -2869,6 +2869,7 @@ static void __call_monologue_init_from_flags(struct call_monologue *ml, struct c
 	call_t *call = ml->call;
 
 	call->last_signal_us = rtpe_now;
+	call->signal_seq++;
 	call->deleted_us = 0;
 	if (flags->force_strip_extmap)
 		CALL_SET(call, FORCE_STRIP_EXTMAP);
@@ -7120,6 +7121,7 @@ int call_checkpoint_rollback(call_t *call, struct call_monologue *a, struct call
 		return 0;
 
 	call->last_signal_us = rtpe_now;
+	call->signal_seq++;
 	return 1;
 }
 
