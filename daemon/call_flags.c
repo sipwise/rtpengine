@@ -90,6 +90,8 @@ static const char *ng_sdes_option(str *s, unsigned int idx, helper_arg arg) {
 			out->sdes_static = true;
 			break;
 		case CSH_LOOKUP("nonew"):
+		case CSH_LOOKUP("no new"):
+		case CSH_LOOKUP("no-new"):
 			out->sdes_nonew = true;
 			break;
 		case CSH_LOOKUP("prefer"):
