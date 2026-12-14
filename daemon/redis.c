@@ -1395,11 +1395,15 @@ static int redis_hash_get_sdes_params1(struct crypto_params *out, const struct r
 		goto err;
 
 	if (!redis_hash_get_str_f(&s, h, "%s-mki", k)) {
-		err = "mki too long";
-		if (s.len > 255)
+		err = "invalid MKI";
+		if (!s.len || s.len > 128)
 			return -1;
-		out->mki = malloc(s.len);
-		memcpy(out->mki, s.s, s.len);
+		if (s.len >= sizeof(out->mki))
+			memcpy(&out->mki, s.s + s.len - sizeof(out->mki), sizeof(out->mki));
+		else {
+			out->mki = 0;
+			memcpy((char *) &out->mki + sizeof(out->mki) - s.len, s.s, s.len);
+		}
 		out->mki_len = s.len;
 	}
 
@@ -2470,8 +2474,11 @@ static void json_update_crypto_params(const ng_parser_t *parser, parser_arg inne
 	JSON_SET_NSTRING("%s-unenc-srtcp", key, "%i", p->session_params.unencrypted_srtcp);
 	JSON_SET_NSTRING("%s-unauth-srtp", key, "%i", p->session_params.unauthenticated_srtp);
 
-	if (p->mki)
-		JSON_SET_NSTRING_LEN("%s-mki", key, p->mki_len, (char *) p->mki);
+	if (p->mki_len && p->mki_len <= 128) {
+		char b[128];
+		mki_cpy(b, p->mki_len, p->mki);
+		JSON_SET_NSTRING_LEN("%s-mki", key, p->mki_len, b);
+	}
 }
 
 static int json_update_sdes_params(const ng_parser_t *parser, parser_arg inner, const char *pref,

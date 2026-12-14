@@ -94,7 +94,7 @@ void rtp_append_mki(str *s, struct crypto_context *c, crypto_debug_string *cds) 
 
 	/* RTP_BUFFER_TAIL_ROOM guarantees enough room */
 	p = s->s + s->len;
-	memcpy(p, c->params.mki, c->params.mki_len);
+	mki_cpy(p, c->params.mki_len, c->params.mki);
 	s->len += c->params.mki_len;
 
 	crypto_debug_printf(cds, ", MKI: ");

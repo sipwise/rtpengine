@@ -29,4 +29,13 @@ int srtp_payloads(str *to_auth, str *to_decrypt, str *auth_tag, str *mki,
 		int auth_len, int mki_len,
 		const str *packet, const str *payload);
 
+INLINE void mki_cpy(char *p, unsigned int mki_len, uint64_t mki) {
+	if (mki_len <= sizeof(mki))
+		memcpy(p, (char *) &mki + sizeof(mki) - mki_len, mki_len);
+	else {
+		memset(p, 0, mki_len - sizeof(mki));
+		memcpy(p + mki_len - sizeof(mki), &mki, sizeof(mki));
+	}
+}
+
 #endif
