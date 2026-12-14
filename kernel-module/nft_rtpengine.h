@@ -72,10 +72,10 @@ struct rtpengine_srtp {
 	unsigned int			master_salt_len;
 	unsigned int			session_key_len;
 	unsigned int			session_salt_len;
-	unsigned char			mki[256];
 	unsigned int			rtp_auth_tag_len; /* in bytes */
 	unsigned int			rtcp_auth_tag_len; /* in bytes */
 	unsigned int			mki_len;
+	uint64_t			mki;
 };
 
 
