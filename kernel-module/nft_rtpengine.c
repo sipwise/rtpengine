@@ -72,7 +72,7 @@ MODULE_ALIAS("nft-expr-rtpengine");
 
 
 #define MAX_ID 64 /* - 1 */
-#define MAX_SKB_TAIL_ROOM (sizeof(((struct rtpengine_srtp *) 0)->mki) + 20 + 16 + 22)
+#define MAX_SKB_TAIL_ROOM (128 + 20 + 16 + 22)
 
 #define MIPF		"%i:%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x:%u"
 #define MIPP(x)		(x).family,		\
@@ -1841,10 +1841,9 @@ static void proc_list_crypto_print(struct seq_file *f, struct re_crypto_context 
 		seq_printf(f, "\n");
 
 		if (s->mki_len)
-			seq_printf(f, "            MKI: length %u, %02x:%02x:%02x:%02x:%02x:%02x:%02x:%02x...\n",
+			seq_printf(f, "            MKI: length %u, %llu\n",
 					s->mki_len,
-					s->mki[0], s->mki[1], s->mki[2], s->mki[3],
-					s->mki[4], s->mki[5], s->mki[6], s->mki[7]);
+					(unsigned long long) be64_to_cpu(s->mki));
 	}
 	if (c->hmac && c->hmac->id != REH_NULL) {
 		if (!hdr++)
@@ -2255,7 +2254,7 @@ static int validate_srtp(const struct rtpengine_srtp *s) {
 		return -1;
 	if (s->rtp_auth_tag_len > 20)
 		return -1;
-	if (s->mki_len > sizeof(s->mki))
+	if (s->mki_len > 128)
 		return -1;
 	return 0;
 }
@@ -5949,7 +5948,12 @@ static void rtp_append_mki(struct rtp_parsed *r, struct rtpengine_srtp *c) {
 		return;
 
 	p = r->payload + r->payload_len;
-	memcpy(p, c->mki, c->mki_len);
+	if (c->mki_len <= sizeof(c->mki))
+		memcpy(p, (char *) &c->mki + sizeof(c->mki) - c->mki_len, c->mki_len);
+	else {
+		memset(p, 0, c->mki_len - sizeof(c->mki));
+		memcpy(p + c->mki_len - sizeof(c->mki), &c->mki, sizeof(c->mki));
+	}
 	r->payload_len += c->mki_len;
 }
 

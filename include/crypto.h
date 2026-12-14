@@ -69,7 +69,7 @@ struct crypto_params {
 	/* we only support one master key for now */
 	unsigned char master_key[SRTP_MAX_MASTER_KEY_LEN];
 	unsigned char master_salt[SRTP_MAX_MASTER_SALT_LEN];
-	unsigned char *mki;
+	uint64_t mki;
 	unsigned int mki_len;
 	struct crypto_session_params session_params;
 };
@@ -154,9 +154,6 @@ INLINE int crypto_cleanup_session_key(struct crypto_context *c) {
 }
 
 INLINE void crypto_params_cleanup(struct crypto_params *p) {
-	if (p->mki)
-		free(p->mki);
-	p->mki = NULL;
 }
 INLINE void crypto_cleanup(struct crypto_context *c) {
 	crypto_params_cleanup(&c->params);
@@ -179,13 +176,6 @@ INLINE void crypto_params_copy(struct crypto_params *o, const struct crypto_para
 	*o = *i;
 	if (!copy_sp)
 		o->session_params = sp;
-
-	if (o->mki_len > 255)
-		o->mki_len = 0;
-	if (o->mki_len) {
-		o->mki = malloc(i->mki_len);
-		memcpy(o->mki, i->mki, i->mki_len);
-	}
 }
 INLINE void crypto_init(struct crypto_context *c, const struct crypto_params *p) {
 	crypto_cleanup(c);
@@ -203,7 +193,7 @@ INLINE int crypto_params_cmp(const struct crypto_params *a, const struct crypto_
                return 1;
        if (a->mki_len != b->mki_len)
                return 1;
-       if (a->mki_len && memcmp(a->mki, b->mki, a->mki_len))
+       if (a->mki_len && a->mki != b->mki)
                return 1;
        if (memcmp(&a->session_params, &b->session_params, sizeof(a->session_params)))
 	       return 1;
@@ -221,7 +211,6 @@ INLINE void crypto_params_sdes_queue_copy(sdes_q *dst, const sdes_q *src) {
 		struct crypto_params_sdes *cps = l->data;
 		struct crypto_params_sdes *cpy = g_new(__typeof(*cpy), 1);
 		*cpy = *cps;
-		cpy->params.mki = NULL;
 		crypto_params_copy(&cpy->params, &cps->params, 1);
 		t_queue_push_tail(dst, cpy);
 	}

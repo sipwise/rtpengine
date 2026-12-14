@@ -1488,11 +1488,10 @@ static int __k_srtp_crypt(struct rtpengine_srtp *s, struct crypto_context *c)
 		.cipher		= c->params.crypto_suite->kernel_cipher,
 		.hmac		= c->params.crypto_suite->kernel_hmac,
 		.mki_len	= c->params.mki_len,
+		.mki		= c->params.mki,
 		.rtp_auth_tag_len= c->params.crypto_suite->srtp_auth_tag,
 		.rtcp_auth_tag_len= c->params.crypto_suite->srtcp_auth_tag,
 	};
-	if (c->params.mki_len)
-		memcpy(s->mki, c->params.mki, c->params.mki_len);
 	memcpy(s->master_key, c->params.master_key, c->params.crypto_suite->master_key_len);
 	s->master_key_len = c->params.crypto_suite->master_key_len;
 	s->session_key_len = c->params.crypto_suite->session_key_len;
