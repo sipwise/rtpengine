@@ -613,6 +613,11 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char *addr)
 
 	if (flags.xmlrpc_callback.len)
 		memory_arena_str_cpy_free(&call->xmlrpc_callback, &flags.xmlrpc_callback);
+	// kept by later messages (an answer) that don't repeat the flag
+	if (flags.unidirectional_timeout)
+		call->unidirectional_timeout_enabled = true;
+	if (flags.unidirectional_timeout_s > 0)
+		call->unidirectional_timeout_override_us = flags.unidirectional_timeout_s * 1000000LL;
 	if (flags.dtmf_log_dest.address.family)
 		call->dtmf_log_dest = flags.dtmf_log_dest;
 

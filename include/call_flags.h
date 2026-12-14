@@ -96,6 +96,7 @@ struct sdp_ng_flags {
 	str_case_value_ht codec_set;
 	int ptime,
 	    rev_ptime;
+	int unidirectional_timeout_s;    /* per-call override in seconds, 0 = use global */
 	str dtls_fingerprint;
 
 	/* keep session level attributes for internal proper parsing */
@@ -214,6 +215,7 @@ RTPE_NG_FLAGS_STR_CASE_HT_PARAMS
 	             protocol_accept:1,
 	             no_redis_update:1,
 	             unidirectional:1,
+	             unidirectional_timeout:1,
 	             trust_address:1,
 	             port_latching:1,
 	             no_port_latching:1,
