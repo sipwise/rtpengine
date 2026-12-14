@@ -167,7 +167,7 @@ struct attribute_crypto {
 	str salt;
 	char key_salt_buf[SRTP_MAX_MASTER_KEY_LEN + SRTP_MAX_MASTER_SALT_LEN];
 	uint64_t lifetime;
-	unsigned char mki[256];
+	uint64_t mki;
 	unsigned int mki_len;
 	unsigned int unencrypted_srtcp:1,
 	             unencrypted_srtp:1,
@@ -603,7 +603,6 @@ static int parse_attribute_crypto(struct sdp_attribute *output) {
 	unsigned int b64_save = 0;
 	gsize ret;
 	str s;
-	uint32_t u32;
 	const char *err = NULL;
 
 	output->attr = ATTR_CRYPTO;
@@ -699,18 +698,14 @@ static int parse_attribute_crypto(struct sdp_attribute *output) {
 
 	if (c->mki_str.s) {
 		err = "invalid MKI specification";
-		if (!str_chr_str(&s, &c->mki_str, ':'))
+		str mki;
+		if (!str_token(&mki, &c->mki_str, ':'))
 			goto error;
-		u32 = htonl(strtoul(c->mki_str.s, NULL, 10));
-		c->mki_len = strtoul(s.s + 1, NULL, 10);
-		err = "MKI too long";
-		if (c->mki_len > sizeof(c->mki))
+		c->mki = htobe64(str_to_ull(&mki, 0));
+		c->mki_len = str_to_u(&c->mki_str, 0);
+		err = "invalid MKI length";
+		if (!c->mki_len || c->mki_len > 128)
 			goto error;
-		memset(c->mki, 0, c->mki_len);
-		if (sizeof(u32) >= c->mki_len)
-			memcpy(c->mki, ((void *) &u32) + (sizeof(u32) - c->mki_len), c->mki_len);
-		else
-			memcpy(c->mki + (c->mki_len - sizeof(u32)), &u32, sizeof(u32));
 	}
 
 	while (str_token_sep(&s, value_str, ' ')) {
@@ -1924,10 +1919,7 @@ int sdp_streams(const sdp_sessions_q *sessions, sdp_streams_q *streams, sdp_ng_f
 
 				cps->params.crypto_suite = attr->crypto.crypto_suite;
 				cps->params.mki_len = attr->crypto.mki_len;
-				if (cps->params.mki_len) {
-					cps->params.mki = malloc(cps->params.mki_len);
-					memcpy(cps->params.mki, attr->crypto.mki, cps->params.mki_len);
-				}
+				cps->params.mki = attr->crypto.mki;
 				cps->tag = attr->crypto.tag;
 				assert(sizeof(cps->params.master_key) >= attr->crypto.master_key.len);
 				assert(sizeof(cps->params.master_salt) >= attr->crypto.salt.len);
@@ -2399,8 +2391,7 @@ static void insert_crypto1(GString *s, struct call_media *media, struct crypto_p
 {
 	char b64_buf[((SRTP_MAX_MASTER_KEY_LEN + SRTP_MAX_MASTER_SALT_LEN) / 3 + 1) * 4 + 4];
 	char *p;
-	int state = 0, save = 0, i;
-	unsigned long long ull;
+	int state = 0, save = 0;
 
 	if (!cps->params.crypto_suite || !MEDIA_ISSET(media, SDES) || MEDIA_ISSET(media, PASSTHRU))
 		return;
@@ -2428,12 +2419,8 @@ static void insert_crypto1(GString *s, struct call_media *media, struct crypto_p
 
 	if (flags->sdes_lifetime)
 		g_string_append(s_dst, "|2^31");
-	if (cps->params.mki_len) {
-		ull = 0;
-		for (i = 0; i < cps->params.mki_len && i < sizeof(ull); i++)
-			ull |= (unsigned long long) cps->params.mki[cps->params.mki_len - i - 1] << (i * 8);
-		g_string_append_printf(s_dst, "|%llu:%u", ull, cps->params.mki_len);
-	}
+	if (cps->params.mki_len)
+		g_string_append_printf(s_dst, "|%" PRIu64 ":%u", be64toh(cps->params.mki), cps->params.mki_len);
 	if (cps->params.session_params.unencrypted_srtp)
 		g_string_append(s_dst, " UNENCRYPTED_SRTP");
 	if (cps->params.session_params.unencrypted_srtcp)
