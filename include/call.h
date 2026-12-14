@@ -440,7 +440,7 @@ struct packet_stream {
 	sink_handler_q		rtp_mirrors;	/* LOCK: call->master_lock, ps->ock for streamhandler */
 	struct endpoint		endpoint;	/* LOCK: ps->lock */
 	struct endpoint		detected_endpoints[4];		/* LOCK: ps->lock */
-	time_t			ep_detect_signal;		/* LOCK: ps->lock */
+	unsigned int		ep_detect_signal;		/* LOCK: ps->lock */
 	struct endpoint		advertised_endpoint;		/* RO */
 	struct endpoint		learned_endpoint;		/* LOCK: ps->lock */
 	struct crypto_context	crypto;				/* OUT direction, LOCK: ps->lock */
@@ -752,6 +752,7 @@ struct call {
 	struct timeval		created;
 	struct timeval		destroyed;
 	time_t			last_signal;
+	unsigned int		signal_seq;	// bumped on every signalling event, used by heuristic endpoint learning
 	time_t			deleted;
 	time_t			ml_deleted;
 	unsigned char		tos;

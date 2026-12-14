@@ -1123,6 +1123,7 @@ static void cli_incoming_active_standby(struct cli_writer *cw, bool foreign) {
 		rwlock_lock_w(&c->master_lock);
 		call_make_own_foreign(c, foreign);
 		c->last_signal = MAX(c->last_signal, rtpe_now.tv_sec);
+		c->signal_seq++;
 		if (!foreign) {
 			CALL_SET(c, FOREIGN_MEDIA); // ignore timeout until we have media
 			c->last_signal++; // we are authoritative now

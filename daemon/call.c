@@ -2667,6 +2667,7 @@ static void __call_monologue_init_from_flags(struct call_monologue *ml, struct c
 	call_t *call = ml->call;
 
 	call->last_signal = rtpe_now.tv_sec;
+	call->signal_seq++;
 	call->deleted = 0;
 
 	// consume session attributes
