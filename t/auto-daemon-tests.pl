@@ -38,7 +38,391 @@ my ($sock_a, $sock_b, $sock_c, $sock_d, $port_a, $port_b, $ssrc, $ssrc_b, $resp,
 	$sock_cx, $sock_dx, $port_c, $port_d, $port_cx, $port_dx,
 	$srtp_ctx_a, $srtp_ctx_b, $srtp_ctx_a_rev, $srtp_ctx_b_rev, $ufrag_a, $ufrag_b,
 	@ret1, @ret2, @ret3, @ret4, $srtp_key_a, $srtp_key_b, $ts, $seq, $has_recv, $tmp_blob,
-	$pwd_a, $pwd_b, $packet, $tid);
+	$pwd_a, $pwd_b, $packet, $tid, $ttr);
+
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6448)], [qw(198.51.100.16 6450)]);
+
+($port_a) = offer('mki', { DTLS => 'no', SDES => ['UNAUTHENTICATED_SRTP'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+c=IN IP4 198.51.100.16
+t=0 0
+m=audio 6448 RTP/SAVP 8
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:2 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:2 UNAUTHENTICATED_SRTP
+a=crypto:2 AEAD_AES_256_GCM inline:CRYPTO256S UNAUTHENTICATED_SRTP
+a=crypto:3 AEAD_AES_128_GCM inline:CRYPTO128S UNAUTHENTICATED_SRTP
+a=crypto:4 AES_256_CM_HMAC_SHA1_80 inline:CRYPTO256 UNAUTHENTICATED_SRTP
+a=crypto:5 AES_256_CM_HMAC_SHA1_32 inline:CRYPTO256 UNAUTHENTICATED_SRTP
+a=crypto:6 AES_192_CM_HMAC_SHA1_80 inline:CRYPTO192 UNAUTHENTICATED_SRTP
+a=crypto:7 AES_192_CM_HMAC_SHA1_32 inline:CRYPTO192 UNAUTHENTICATED_SRTP
+a=crypto:8 AES_CM_128_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+a=crypto:9 AES_CM_128_HMAC_SHA1_32 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+a=crypto:10 F8_128_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+a=crypto:11 F8_128_HMAC_SHA1_32 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+a=crypto:12 NULL_HMAC_SHA1_32 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+($port_b) = answer('mki', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+c=IN IP4 198.51.100.16
+t=0 0
+m=audio 6434 RTP/SAVP 8
+a=crypto:12 NULL_HMAC_SHA1_32 inline:QjnnaukLn7iwAfffffLzPUplJkjOhTZK2dvOwo6c|100:1 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 172.17.0.2
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+snd($sock_b, $port_a,  rtp(8, 1000, 3000, 0x1234, "\x42" x 160 . "\x64"));
+rcv($sock_a, $port_b, rtpm(8, 1000, 3000, 0x1234, "\x42" x 160));
+
+snd($sock_a, $port_b,  rtp(8, 2000, 4000, 0x5678, "\x65" x 160 . "\x01\xf4"));
+rcv($sock_b, $port_a, rtpm(8, 2000, 4000, 0x5678, "\x65" x 160));
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6456)], [qw(198.51.100.16 6458)]);
+
+publish('mki playback', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio 6456 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=sendonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:2 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- SDP_VERSION IN IP4 203.0.113.1
+s=RTPE_VERSION
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+(undef, $ttr) = subscribe_request('mki playback', { 'from-tag' => ft(), SDES => ['nonew'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:2 UNAUTHENTICATED_SRTP
+SDP
+
+subscribe_answer('mki playback', { 'to-tag' => $ttr }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6458 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=recvonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwdddddddddUplJkjOhTZK2dvOwo6c UNAUTHENTICATED_SRTP
+SDP
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+
+$resp = rtpe_req('play media', 'mki playback', { 'from-tag' => $ttr,
+		blob => $wav_file });
+is $resp->{duration}, 100, 'media duration';
+
+(undef, undef, $seq, $ts, $ssrc) = rcv($sock_b, -1, rtpm(8 | 0x80, -1, -1, -1, $pcma_1 . "\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 1, $ts + 160 * 1, $ssrc, $pcma_2 . "\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 2, $ts + 160 * 2, $ssrc, $pcma_3 . "\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 3, $ts + 160 * 3, $ssrc, $pcma_4 . "\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 4, $ts + 160 * 4, $ssrc, $pcma_5 . "\x01\xf4"));
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6464)], [qw(198.51.100.16 6466)]);
+
+publish('mki playback short', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio 6464 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=sendonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:1 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- SDP_VERSION IN IP4 203.0.113.1
+s=RTPE_VERSION
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+(undef, $ttr) = subscribe_request('mki playback short', { 'from-tag' => ft(), SDES => ['nonew'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:1 UNAUTHENTICATED_SRTP
+SDP
+
+subscribe_answer('mki playback short', { 'to-tag' => $ttr }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6466 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=recvonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwdddddddddUplJkjOhTZK2dvOwo6c UNAUTHENTICATED_SRTP
+SDP
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+
+$resp = rtpe_req('play media', 'mki playback short', { 'from-tag' => $ttr,
+		blob => $wav_file });
+is $resp->{duration}, 100, 'media duration';
+
+(undef, undef, $seq, $ts, $ssrc) = rcv($sock_b, -1, rtpm(8 | 0x80, -1, -1, -1, $pcma_1 . "\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 1, $ts + 160 * 1, $ssrc, $pcma_2 . "\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 2, $ts + 160 * 2, $ssrc, $pcma_3 . "\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 3, $ts + 160 * 3, $ssrc, $pcma_4 . "\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 4, $ts + 160 * 4, $ssrc, $pcma_5 . "\xf4"));
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6472)], [qw(198.51.100.16 6474)]);
+
+publish('mki playback long', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio 6472 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=sendonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:8 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- SDP_VERSION IN IP4 203.0.113.1
+s=RTPE_VERSION
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+(undef, $ttr) = subscribe_request('mki playback long', { 'from-tag' => ft(), SDES => ['nonew'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:8 UNAUTHENTICATED_SRTP
+SDP
+
+subscribe_answer('mki playback long', { 'to-tag' => $ttr }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6474 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=recvonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwdddddddddUplJkjOhTZK2dvOwo6c UNAUTHENTICATED_SRTP
+SDP
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+
+$resp = rtpe_req('play media', 'mki playback long', { 'from-tag' => $ttr,
+		blob => $wav_file });
+is $resp->{duration}, 100, 'media duration';
+
+(undef, undef, $seq, $ts, $ssrc) = rcv($sock_b, -1, rtpm(8 | 0x80, -1, -1, -1, $pcma_1 . "\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 1, $ts + 160 * 1, $ssrc, $pcma_2 . "\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 2, $ts + 160 * 2, $ssrc, $pcma_3 . "\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 3, $ts + 160 * 3, $ssrc, $pcma_4 . "\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 4, $ts + 160 * 4, $ssrc, $pcma_5 . "\x00\x00\x00\x00\x00\x00\x01\xf4"));
+
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6472)], [qw(198.51.100.16 6474)]);
+
+publish('mki playback longer', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio 6472 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=sendonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:128 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- SDP_VERSION IN IP4 203.0.113.1
+s=RTPE_VERSION
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+(undef, $ttr) = subscribe_request('mki playback longer', { 'from-tag' => ft(), SDES => ['nonew'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:128 UNAUTHENTICATED_SRTP
+SDP
+
+subscribe_answer('mki playback longer', { 'to-tag' => $ttr }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6474 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=recvonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwdddddddddUplJkjOhTZK2dvOwo6c UNAUTHENTICATED_SRTP
+SDP
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+
+$resp = rtpe_req('play media', 'mki playback longer', { 'from-tag' => $ttr,
+		blob => $wav_file });
+is $resp->{duration}, 100, 'media duration';
+
+(undef, undef, $seq, $ts, $ssrc) = rcv($sock_b, -1, rtpm(8 | 0x80, -1, -1, -1, $pcma_1 . "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 1, $ts + 160 * 1, $ssrc, $pcma_2 . "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 2, $ts + 160 * 2, $ssrc, $pcma_3 . "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 3, $ts + 160 * 3, $ssrc, $pcma_4 . "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4"));
+rcv($sock_b, -1, rtpm(8, $seq + 4, $ts + 160 * 4, $ssrc, $pcma_5 . "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\xf4"));
+
+
+
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.16 6472)], [qw(198.51.100.16 6474)]);
+
+publish('mki playback too long', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio 6472 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=sendonly
+a=crypto:1 NULL_HMAC_SHA1_80 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|500:129 UNAUTHENTICATED_SRTP
+a=crypto:2 NULL_HMAC_SHA1_32 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|20:7 UNAUTHENTICATED_SRTP
+----------------------------------
+v=0
+o=- SDP_VERSION IN IP4 203.0.113.1
+s=RTPE_VERSION
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=recvonly
+a=rtcp:PORT
+a=crypto:2 NULL_HMAC_SHA1_32 inline:CRYPTO128 UNAUTHENTICATED_SRTP
+SDP
+
+(undef, $ttr) = subscribe_request('mki playback too long', { 'from-tag' => ft(), SDES => ['nonew'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.16
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendonly
+a=rtcp:PORT
+a=crypto:2 NULL_HMAC_SHA1_32 inline:QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c|20:7 UNAUTHENTICATED_SRTP
+SDP
+
+subscribe_answer('mki playback too long', { 'to-tag' => $ttr }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 6474 RTP/SAVP 8
+c=IN IP4 198.51.100.16
+a=recvonly
+a=crypto:2 NULL_HMAC_SHA1_32 inline:QjnnaukLn7iwdddddddddUplJkjOhTZK2dvOwo6c UNAUTHENTICATED_SRTP
+SDP
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+
+$resp = rtpe_req('play media', 'mki playback too long', { 'from-tag' => $ttr,
+		blob => $wav_file });
+is $resp->{duration}, 100, 'media duration';
+
+(undef, undef, $seq, $ts, $ssrc) = rcv($sock_b, -1, rtpm(8 | 0x80, -1, -1, -1, $pcma_1 . "\x00\x00\x00\x00\x00\x00\x14"));
+rcv($sock_b, -1, rtpm(8, $seq + 1, $ts + 160 * 1, $ssrc, $pcma_2 . "\x00\x00\x00\x00\x00\x00\x14"));
+rcv($sock_b, -1, rtpm(8, $seq + 2, $ts + 160 * 2, $ssrc, $pcma_3 . "\x00\x00\x00\x00\x00\x00\x14"));
+rcv($sock_b, -1, rtpm(8, $seq + 3, $ts + 160 * 3, $ssrc, $pcma_4 . "\x00\x00\x00\x00\x00\x00\x14"));
+rcv($sock_b, -1, rtpm(8, $seq + 4, $ts + 160 * 4, $ssrc, $pcma_5 . "\x00\x00\x00\x00\x00\x00\x14"));
+
 
 
 
