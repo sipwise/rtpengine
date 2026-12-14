@@ -1,5 +1,5 @@
 Name:		ngcp-rtpengine
-Version:	13.5.1.33+0~mr13.5.1.33
+Version:	13.5.1.34+0~mr13.5.1.34
 Release:	1%{?dist}
 Summary:	The Sipwise NGCP rtpengine daemon
 Group:		System Environment/Daemons
