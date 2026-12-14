@@ -631,5 +631,145 @@ rcv_no($sock_c);
 
 
 
+
+
+# re-invite changing the advertised address while packets from the previous
+# address were seen shortly before, possibly within the same wall-clock second:
+# the previous address must not remain the best learning candidate and media
+# must follow the new source (MT#66131)
+
+($sock_a, $sock_b, $sock_c) = new_call(
+	[qw(198.51.100.1 2070)], # caller
+	[qw(198.51.100.6 2072)], # callee - first SDP address
+	[qw(198.51.100.3 2074)], # callee - after re-invite: same port as new SDP, different address
+);
+
+# start right after a wall-clock second boundary, so that all signalling
+# below happens within the same second
+Time::HiRes::sleep(1.05 - (Time::HiRes::time() - int(Time::HiRes::time())));
+
+($port_a) = offer('re-invite address change', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 2070 RTP/AVP 0 8
+c=IN IP4 198.51.100.1
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_b) = answer('re-invite address change', { }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.6
+s=tester
+t=0 0
+m=audio 2072 RTP/AVP 0 8
+c=IN IP4 198.51.100.6
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.6
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+# callee send from first SDP address
+snd($sock_b, $port_a, rtp(0, 2000, 4000, 0x5678, "\x00" x 160));
+rcv($sock_a, $port_b, rtpm(0, 2000, 4000, 0x5678, "\x00" x 160));
+# caller send, forward to first SDP address
+snd($sock_a, $port_b, rtp(0, 1000, 3000, 0x1234, "\x00" x 160));
+rcv($sock_b, $port_a, rtpm(0, 1000, 3000, 0x1234, "\x00" x 160));
+# callee send from first SDP address
+snd($sock_b, $port_a, rtp(0, 2001, 4160, 0x5678, "\x00" x 160));
+rcv($sock_a, $port_b, rtpm(0, 2001, 4160, 0x5678, "\x00" x 160));
+
+# re-invite from callee with a new SDP address (198.51.100.4:2074),
+# from which nothing is ever sent
+reverse_tags();
+
+($port_b) = offer('re-invite address change, re-invite', { }, <<SDP);
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.4
+s=tester
+t=0 0
+m=audio 2074 RTP/AVP 0 8
+c=IN IP4 198.51.100.4
+a=sendrecv
+----------------------------------
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.4
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_a) = answer('re-invite address change, re-invite', { }, <<SDP);
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio 2070 RTP/AVP 0 8
+c=IN IP4 198.51.100.1
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 2 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+reverse_tags();
+
+# callee send from new address: same port as new SDP, different address
+snd($sock_c, $port_a, rtp(0, 2002, 4320, 0x5678, "\x00" x 160));
+rcv($sock_a, $port_b, rtpm(0, 2002, 4320, 0x5678, "\x00" x 160));
+# caller send, must be forwarded to the new address
+snd($sock_a, $port_b, rtp(0, 1001, 3160, 0x1234, "\x00" x 160));
+rcv($sock_c, $port_a, rtpm(0, 1001, 3160, 0x1234, "\x00" x 160));
+rcv_no($sock_b);
+
+# wait for fix
+sleep(4);
+
+# callee send from new address
+snd($sock_c, $port_a, rtp(0, 2003, 4480, 0x5678, "\x00" x 160));
+rcv($sock_a, $port_b, rtpm(0, 2003, 4480, 0x5678, "\x00" x 160));
+# caller send, forward to confirmed new address
+snd($sock_a, $port_b, rtp(0, 1002, 3320, 0x1234, "\x00" x 160));
+rcv($sock_c, $port_a, rtpm(0, 1002, 3320, 0x1234, "\x00" x 160));
+
+rcv_no($sock_a);
+rcv_no($sock_b);
+rcv_no($sock_c);
+
+
 #done_testing;NGCP::Rtpengine::AutoTest::terminate('f00');exit;
 done_testing();
