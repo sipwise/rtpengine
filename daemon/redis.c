@@ -2046,6 +2046,7 @@ static void json_restore_call(struct redis *r, const str *callid, bool foreign) 
 			// switch ownership
 			call_make_own_foreign(c, foreign);
 			c->last_signal = last_signal;
+			c->signal_seq++;
 		}
 		goto err3; // no error, just bail
 	}
@@ -2071,6 +2072,7 @@ static void json_restore_call(struct redis *r, const str *callid, bool foreign) 
 		goto err8;
 	redis_hash_get_timeval(&c->destroyed, &call, "destroyed");
 	c->last_signal = last_signal;
+	c->signal_seq++;
 	if (redis_hash_get_int(&i, &call, "tos"))
 		c->tos = 184;
 	else
