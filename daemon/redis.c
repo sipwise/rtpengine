@@ -2757,7 +2757,7 @@ static void redis_encode_ml_basic(struct call_monologue *ml, const ng_parser_t *
 	if (ml->tag.s)
 		JSON_SET_SIMPLE_STR("tag", &ml->tag);
 	if (ml->call_id.s)
-		JSON_SET_SIMPLE_STR("call_id", &ml->tag);
+		JSON_SET_SIMPLE_STR("call_id", &ml->call_id);
 	if (ml->viabranch.s)
 		JSON_SET_SIMPLE_STR("via-branch", &ml->viabranch);
 	if (ml->label.s)
