@@ -451,12 +451,14 @@ TYPED_GHASHTABLE(intf_spec_ht, struct intf_address, intf_spec_q, __addr_type_has
 		NULL, NULL)
 TYPED_GHASHTABLE(local_intf_ht, struct intf_address, local_intf_list, __addr_type_hash, __addr_type_eq,
 		NULL, NULL)
+TYPED_GHASHTABLE(endpoint_flag_ht, endpoint_t, void, endpoint_hash, endpoint_eq, g_free, NULL)
 
 static intf_lookup __logical_intf_name_family_hash;
 static intf_rr_lookup __logical_intf_name_family_rr_hash;
 static intf_spec_ht __intf_spec_addr_type_hash;
 static local_intf_ht __local_intf_addr_type_hash;
 static logical_intf_q __preferred_lists_for_family[__SF_LAST];
+static endpoint_flag_ht __endpoint_deny_hash;
 
 local_intf_q all_local_interfaces = TYPED_GQUEUE_INIT;
 
@@ -1015,6 +1017,7 @@ void interfaces_init(intf_config_q *interfaces) {
 	__logical_intf_name_family_rr_hash = intf_rr_lookup_new();
 	__intf_spec_addr_type_hash = intf_spec_ht_new();
 	__local_intf_addr_type_hash = local_intf_ht_new();
+	__endpoint_deny_hash = endpoint_flag_ht_new();
 
 	for (i = 0; i < G_N_ELEMENTS(__preferred_lists_for_family); i++)
 		t_queue_init(&__preferred_lists_for_family[i]);
@@ -1056,6 +1059,14 @@ void interfaces_exclude_port(endpoint_t *e) {
 
 		reserve_port(pp, e->port);
 	}
+
+	if (!is_addr_unspecified(&e->address))
+		t_hash_table_replace(__endpoint_deny_hash, __g_memdup(e, sizeof(*e)), (void *) 1);
+}
+
+bool endpoint_is_denied(const endpoint_t *e) {
+	void *f = t_hash_table_lookup(__endpoint_deny_hash, e);
+	return !!f;
 }
 
 struct local_intf *get_interface_address(const struct logical_intf *lif, sockfamily_t *fam) {
@@ -4117,6 +4128,8 @@ void interfaces_free(void) {
 	while (t_hash_table_iter_next(&l_iter, NULL, &lifl))
 		t_list_free(lifl);
 	t_hash_table_destroy(__local_intf_addr_type_hash);
+
+	t_hash_table_destroy(__endpoint_deny_hash);
 
 	__auto_type s_iter = t_hash_table_iter(__intf_spec_addr_type_hash);
 	intf_spec_q *spec_q;
