@@ -60,6 +60,174 @@ $NGCP::Rtpengine::req_cb = sub {
 new_call;
 
 $json_exp = {
+	'media-0' => {
+		'sdes_in-crypto_suite' => 'AES_CM_128_HMAC_SHA1_80',
+		'sdes_in-mki' => 'd',
+	},
+};
+
+offer('MKI short',
+	{ SDES => ['nonew'], DTLS => 'off' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0 8
+c=IN IP4 198.51.100.1
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|100:1
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|100:1
+SDP
+
+
+
+new_call;
+
+$json_exp = {
+	'media-0' => {
+		'sdes_in-crypto_suite' => 'AES_CM_128_HMAC_SHA1_80',
+		'sdes_in-mki' => "\x90",
+	},
+};
+
+offer('MKI shorter',
+	{ SDES => ['nonew'], DTLS => 'off' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0 8
+c=IN IP4 198.51.100.1
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:1
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:1
+SDP
+
+
+new_call;
+
+$json_exp = {
+	'media-0' => {
+		'sdes_in-crypto_suite' => 'AES_CM_128_HMAC_SHA1_80',
+		'sdes_in-mki' => "\x00\x01\x90",
+	},
+};
+
+offer('MKI',
+	{ SDES => ['nonew'], DTLS => 'off' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0 8
+c=IN IP4 198.51.100.1
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:3
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:3
+SDP
+
+
+new_call;
+
+$json_exp = {
+	'media-0' => {
+		'sdes_in-crypto_suite' => 'AES_CM_128_HMAC_SHA1_80',
+		'sdes_in-mki' => "\x00\x00\x00\x00\x00\x00\x01\x90",
+	},
+};
+
+offer('MKI long',
+	{ SDES => ['nonew'], DTLS => 'off' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0 8
+c=IN IP4 198.51.100.1
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:8
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:8
+SDP
+
+
+
+new_call;
+
+$json_exp = {
+	'media-0' => {
+		'sdes_in-crypto_suite' => 'AES_CM_128_HMAC_SHA1_80',
+		'sdes_in-mki' => "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x90",
+	},
+};
+
+offer('MKI longer',
+	{ SDES => ['nonew'], DTLS => 'off' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio 3000 RTP/SAVP 0 8
+c=IN IP4 198.51.100.1
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:10
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.101.40
+s=tester
+t=0 0
+m=audio PORT RTP/SAVP 0 8
+c=IN IP4 203.0.113.1
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:DVM+BTeYX2UI1LaA9bgXrcBEDBxoItA9/39fSoRF|400:10
+SDP
+
+
+
+new_call;
+
+$json_exp = {
   'associated_tags-0' => [
 			   '1'
 			 ],
