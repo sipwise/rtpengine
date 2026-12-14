@@ -2765,6 +2765,7 @@ static void __call_monologue_init_from_flags(struct call_monologue *ml, struct c
 	call_t *call = ml->call;
 
 	call->last_signal_us = rtpe_now;
+	call->signal_seq++;
 	call->deleted_us = 0;
 	call->media_rec_slots = (flags->media_rec_slots > 0 && call->media_rec_slots == 0)
 								? flags->media_rec_slots
