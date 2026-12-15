@@ -149,6 +149,7 @@ include ../lib/common.Makefile
 	daemon-tests-redis-resync \
 	daemon-tests-redis-tls \
 	daemon-tests-dtmf-supplemental \
+	daemon-tests-dtx-dtmf-pt \
 	#
 
 TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
@@ -257,6 +258,7 @@ daemon-tests: \
 	daemon-tests-redis-resync \
 	daemon-tests-redis-tls \
 	daemon-tests-dtmf-supplemental \
+	daemon-tests-dtx-dtmf-pt \
 	#
 
 daemon-test-deps:	tests-preload.so
@@ -493,6 +495,9 @@ daemon-tests-kernel-api:	daemon-test-deps
 
 daemon-tests-dtmf-supplemental:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtmf-supplemental.pl
+
+daemon-tests-dtx-dtmf-pt:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtx-dtmf-pt.pl
 
 test-bitstr:	test-bitstr.o
 
