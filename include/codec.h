@@ -240,6 +240,8 @@ struct chu_args {
 	supp_ht supp_sinks;
 	bool allow_asymmetric;
 	bool reset_transcoding;
+	// answer: also handle DTMF at the offered payload types the answer changed
+	bool offered_dtmf;
 	// when false (default if not passed) the delay buffer is flushed as normal
 	// used by play-media to ensure media packets aren't sent alongside delayed packets
 	bool clear_delay_buffer;

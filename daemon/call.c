@@ -2726,7 +2726,8 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 
 	// set up handlers
 	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
-			.allow_asymmetric = !!flags->allow_asymmetric_codecs);
+			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
+			.offered_dtmf = true);
 
 	// updating the handlers may have removed some codecs, so run update the supp codecs again
 	codec_tracker_update(&receiver->codecs, NULL, true);
@@ -2736,7 +2737,8 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 
 	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
-			.reset_transcoding = true);
+			.reset_transcoding = true,
+			.offered_dtmf = true);
 	codec_handlers_update(sender, receiver,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
 			.reset_transcoding = true);
