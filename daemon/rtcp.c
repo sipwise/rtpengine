@@ -1288,10 +1288,11 @@ static void transcode_common(struct rtcp_process_ctx *ctx, struct rtcp_packet *c
 		return;
 	if (ctx->scratch_common_ssrc != ctx->mp->ssrc_in->h.ssrc)
 		return;
-	// forward SSRC mapping
-	common->ssrc = htonl(ctx->mp->ssrc_in->ssrc_map_out);
+	/* forward SSRC mapping */
+	uint32_t map_ssrc = ssrc_egress_map(ctx->mp->ssrc_in, ctx->mp->media_out);
+	common->ssrc = htonl(map_ssrc);
 	ilogs(rtcp, LOG_DEBUG, "Substituting RTCP header SSRC from %s%x%s to %x",
-		FMT_M(ctx->scratch_common_ssrc), ctx->mp->ssrc_in->ssrc_map_out);
+		FMT_M(ctx->scratch_common_ssrc), map_ssrc);
 }
 static void transcode_rr(struct rtcp_process_ctx *ctx, struct report_block *rr) {
 	if (!ctx->mp->ssrc_in)

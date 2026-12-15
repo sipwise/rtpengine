@@ -727,8 +727,9 @@ static const char *dtmf_inject_pcm(struct call_media *media, struct call_media *
 		if (!seq)
 			continue;
 
-		struct ssrc_entry_call *ssrc_out = get_ssrc(sh->attrs.transcoding ?
-					ssrc_in->ssrc_map_out : ssrc_in->h.ssrc,
+		struct ssrc_entry_call *ssrc_out = get_ssrc(
+				(sh->attrs.transcoding || sink_media->fixed_egress_ssrc) ?
+					ssrc_egress_map(ssrc_in, sink_media) : ssrc_in->h.ssrc,
 				&sink_media->ssrc_hash_out);
 		if (!ssrc_out)
 			return "No output SSRC context present"; // XXX generate stream

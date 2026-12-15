@@ -1003,6 +1003,19 @@ void __media_unconfirm(struct call_media *media, const char *);
 __attribute__((nonnull(1)))
 bool call_media_is_transcoding(const struct call_media *);
 
+/* SSRC that packets of ingress SSRC `in` leave with towards `out` when the
+ * SSRC is substituted, because the sink's fixed egress SSRC, if it has one,
+ * otherwise the mapping kept in the ingress entry.
+ *
+ * A fixed egress SSRC belongs to one sink,
+ * so it must never be stored in the ingress entry, which all sinks share */
+__attribute__((nonnull(1)))
+static inline uint32_t ssrc_egress_map(const struct ssrc_entry_call *in, const struct call_media *out) {
+	if (out && out->fixed_egress_ssrc)
+		return out->fixed_egress_ssrc;
+	return in->ssrc_map_out;
+}
+
 /* one monologue's state from before an offer, held as a call record snapshot */
 struct call_checkpoint {
 	bool pending;

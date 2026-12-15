@@ -1911,7 +1911,9 @@ static const char *kernelize_one(kernelize_state *s,
 
 	}
 
-	if (sink_substitutes_ssrc(media, sink_handler, sink->media))
+	/* `sink_media`, not `sink->media`, because with BUNDLE that is the bundle head, while a
+	 * fixed egress SSRC belongs to the m= section, as in userspace (media_out) */
+	if (sink_substitutes_ssrc(media, sink_handler, sink_media))
 		redi->output.ssrc_subst = 1;
 
 	__re_address_translate_ep(&redi->output.dst_addr, &sink->endpoint);
@@ -1931,7 +1933,7 @@ static const char *kernelize_one(kernelize_state *s,
 			redi->output.ssrc_stats[u] = se->stats;
 
 			if (redi->output.ssrc_subst && s->ssrc[u])
-				redi->output.ssrc_out[u] = htonl(s->ssrc[u]->ssrc_map_out);
+				redi->output.ssrc_out[u] = htonl(ssrc_egress_map(s->ssrc[u], sink_media));
 
 			u++;
 		}
@@ -2728,16 +2730,16 @@ static const char *__stream_ssrc_in(struct packet_stream *in_srtp, uint32_t ssrc
 // returns non-null with reason string if stream should be removed from kernel
 static const char *__stream_ssrc_out(struct packet_stream *out_srtp, uint32_t ssrc_bs,
 		struct ssrc_entry_call *ssrc_in, struct ssrc_entry_call **ssrc_out_p,
-		struct ssrc_hash *ssrc_hash,
+		struct call_media *media_out,
 		bool ssrc_change, bool is_rtcp)
 {
 	if (ssrc_change)
-		return __stream_ssrc_inout(out_srtp, ssrc_in->ssrc_map_out,
-				ntohl(ssrc_bs), ssrc_out_p, ssrc_hash,
+		return __stream_ssrc_inout(out_srtp, ssrc_egress_map(ssrc_in, media_out),
+				ntohl(ssrc_bs), ssrc_out_p, &media_out->ssrc_hash_out,
 				"egress (mapped)", is_rtcp);
 
 	return __stream_ssrc_inout(out_srtp, ntohl(ssrc_bs),
-			0, ssrc_out_p, ssrc_hash,
+			0, ssrc_out_p, &media_out->ssrc_hash_out,
 			"egress (direct)", is_rtcp);
 }
 
@@ -3080,16 +3082,14 @@ static void media_packet_rtp_out(struct packet_handler_ctx *phc, struct sink_han
 
 	const char *unkern = NULL;
 
+	/* A fixed egress SSRC belongs to this sink only. It is not stored in the
+	 * ingress entry, which all sinks share, because consumers get it through
+	 * `ssrc_egress_map()` actually */
 	uint32_t fixed_ssrc = phc->mp.ssrc_in ? phc->mp.media_out->fixed_egress_ssrc : 0;
-
-	/* A fixed egress SSRC is just a mapping from the ingress SSRC, so record it
-	 * where every consumer already looks for one. */
-	if (fixed_ssrc)
-		phc->mp.ssrc_in->ssrc_map_out = fixed_ssrc;
 
 	if (G_LIKELY(!phc->rtcp && phc->mp.rtp)) {
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtp->ssrc, phc->mp.ssrc_in,
-				&phc->mp.ssrc_out, &phc->mp.media_out->ssrc_hash_out,
+				&phc->mp.ssrc_out, phc->mp.media_out,
 				sh->attrs.transcoding || fixed_ssrc, phc->rtcp);
 
 		/* a fixed egress SSRC outlives the ingress SSRC, so carry the
@@ -3119,7 +3119,7 @@ static void media_packet_rtp_out(struct packet_handler_ctx *phc, struct sink_han
 	}
 	else if (phc->rtcp && phc->mp.rtcp) {
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtcp->ssrc, phc->mp.ssrc_in,
-				&phc->mp.ssrc_out, &phc->mp.media_out->ssrc_hash_out,
+				&phc->mp.ssrc_out, phc->mp.media_out,
 				sh->attrs.transcoding || fixed_ssrc, phc->rtcp);
 	}
 
