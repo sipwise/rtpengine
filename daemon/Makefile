@@ -56,6 +56,7 @@ LDLIBS += $(LDLIBS_OPENSSL)
 LDLIBS += $(LDLIBS_LIBEVENT)
 LDLIBS += $(LDLIBS_LIBPCAP)
 LDLIBS += $(LDLIBS_LIBHIREDIS)
+LDLIBS += $(LDLIBS_LIBVALKEY)
 LDLIBS += $(LDLIBS_JSON_GLIB)
 LDLIBS += $(LDLIBS_LIBWEBSOCKETS)
 LDLIBS += $(LDLIBS_LIBIPTC)
@@ -88,7 +89,11 @@ LDLIBS += $(LDLIBS_MQTT)
 CFLAGS += $(CFLAGS_LIBHIREDIS_SSL)
 LDLIBS += $(LDLIBS_LIBHIREDIS_SSL)
 
-SRCS := main.c kernel.c helpers.c control_tcp.c call.c control_udp.c redis.c redis_sentinel.c \
+CFLAGS += $(CFLAGS_LIBVALKEY)
+CFLAGS += $(CFLAGS_LIBVALKEY_TLS)
+LDLIBS += $(LDLIBS_LIBVALKEY_TLS)
+
+SRCS := main.c kernel.c helpers.c control_tcp.c call.c control_udp.c redis.c redis_sentinel.c redis_cluster.c \
 		cookie_cache.c udp_listener.c control_ng_flags_parser.c control_ng.c sdp.strhash.c stun.c rtcp.c \
 		crypto.c rtp.c call_interfaces.c dtls.c log.c cli.strhash.c graphite.c ice.c \
 		media_socket.c homer.c recording.c statistics.c cdr.c ssrc.c iptables.c tcp_listener.c \
