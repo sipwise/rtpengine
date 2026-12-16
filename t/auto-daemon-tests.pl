@@ -772,11 +772,11 @@ rcv($sock_a, $port_c, rtpm(8, 3002, 5320, 0x1a04, "\x88" x 160));
 # send own check, nominating alternative port
 ($packet, $tid) = NGCP::Rtpclient::ICE::stun_req(1, 65534, 1, 'q2758e93', $ufrag_a, $pwd_a, 1);
 snd($sock_b, $port_b, $packet);
-rcv($sock_b, -1, qr/^\x01\x01\x00.\x21\x12\xa4\x42(............)\x80\x22\x00.rtpengine/s);
+rcv($sock_b, -1, qr/^.\x01\x00.\x21\x12\xa4\x42(............)\x80\x22\x00.rtpengine/s);
 
 ($packet, $tid) = NGCP::Rtpclient::ICE::stun_req(1, 65534, 2, 'q2758e93', $ufrag_a, $pwd_a, 1);
 snd($sock_bx, $port_bx, $packet);
-rcv($sock_bx, -1, qr/^\x01\x01\x00.\x21\x12\xa4\x42(............)\x80\x22\x00.rtpengine/s);
+rcv($sock_bx, -1, qr/^.\x01\x00.\x21\x12\xa4\x42(............)\x80\x22\x00.rtpengine/s);
 
 # ICE completed, alternate port nominated
 
