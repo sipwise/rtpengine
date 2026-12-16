@@ -17303,6 +17303,8 @@ SDP
 
 ##
 
+new_call;
+
 offer('strip-all w consume and offer',
 	{ codec => {
 		strip => ['all'],
