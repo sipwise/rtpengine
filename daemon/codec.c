@@ -6028,7 +6028,7 @@ void codec_store_offer(struct codec_store *cs, const str_q *offer, struct codec_
 			int pt_num = GPOINTER_TO_INT(k->data);
 			rtp_payload_type *orig_pt = t_hash_table_lookup(orig->codecs,
 					GINT_TO_POINTER(pt_num));
-			if (!orig_pt) {
+			if (!orig_pt || orig_pt->removed) {
 				ilogs(codec, LOG_DEBUG, "PT %i missing for offering " STR_FORMAT, pt_num,
 						STR_FMT(codec));
 				continue;
