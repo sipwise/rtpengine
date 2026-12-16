@@ -5002,8 +5002,18 @@ static bool do_unsub_ml_only(struct media_subscription *ms, struct call_monologu
 }
 
 
+__attribute__((nonnull(1)))
+static bool do_unsub_ml_not_offer_answer(struct media_subscription *ms, struct call_monologue *ml) {
+	return !ms->attrs.offer_answer && ms->monologue == ml;
+}
+
+
 /* called with call->master_lock held in W */
-bool monologue_unsubscribe(struct call_monologue *dst_ml, struct call_monologue *src_ml, sdp_ng_flags *flags) {
+__attribute__((nonnull(1, 3, 4)))
+static bool __monologue_unsubscribe(struct call_monologue *dst_ml, struct call_monologue *src_ml,
+		sdp_ng_flags *flags,
+		bool (*check)(struct media_subscription *, struct call_monologue *))
+{
 	bool ok = false;
 
 	for (unsigned int i = 0; i < dst_ml->medias->len; i++)
@@ -5015,21 +5025,37 @@ bool monologue_unsubscribe(struct call_monologue *dst_ml, struct call_monologue 
 		__media_unconfirm(media, "media unsubscribe");
 
 		ok |= media_do_unsubscribe_subscriptions(media, flags->opmode, "media unsubscribe",
-				do_unsub_ml_only, src_ml);
+				check, src_ml);
 
 		if (flags->bidirectional)
 			ok |= media_do_unsubscribe_subscribers(media, flags->opmode, "media unsubscribe",
-					do_unsub_ml_only, src_ml);
+					check, src_ml);
 
 		codec_update_media_source_handlers(media, .flags = flags, .reset_transcoding = true);
 		update_init_subscribers(media, NULL, NULL, flags->opmode);
 		codec_update_media_handlers(media);
 	}
 
+	return ok;
+}
+
+/* called with call->master_lock held in W */
+bool monologue_unsubscribe(struct call_monologue *dst_ml, struct call_monologue *src_ml, sdp_ng_flags *flags) {
+	bool ok = __monologue_unsubscribe(dst_ml, src_ml, flags, do_unsub_ml_only);
+
 	if (!src_ml)
 		monologue_destroy(dst_ml);
 
 	return ok;
+}
+
+/**
+ * Removes the subscriptions from the given source other than offer/answer ones,
+ * mirroring `inject start`, which refuses only an existing offer/answer subscription.
+ * Called with call->master_lock held in W
+ */
+bool monologue_inject_stop(struct call_monologue *dst_ml, struct call_monologue *src_ml, sdp_ng_flags *flags) {
+	return __monologue_unsubscribe(dst_ml, src_ml, flags, do_unsub_ml_not_offer_answer);
 }
 
 

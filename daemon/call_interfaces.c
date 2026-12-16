@@ -2535,7 +2535,7 @@ const char *call_inject_stop_ng(ng_command_ctx_t *ctx) {
 	if (ret)
 		return ret;
 
-	if (!monologue_unsubscribe(dst_ml, src_ml, &flags))
+	if (!monologue_inject_stop(dst_ml, src_ml, &flags))
 		return "Failed to stop inject";
 
 	call_unlock_release_update(&call);

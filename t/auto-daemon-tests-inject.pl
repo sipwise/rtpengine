@@ -346,6 +346,8 @@ sub exercise_injection {
 			{ 'call-id' => $main_call, 'to-tag' => $a_tag, 'source-tag' => $a_tag }, 'Trying to inject to self');
 		inject_error('inject start', 'ordinary subscription cannot become inject',
 			{ 'call-id' => $main_call, 'to-tag' => $a_tag, 'source-tag' => $b_tag }, 'Failed to start inject');
+		inject_error('inject stop', 'ordinary subscription is no injection to stop',
+			{ 'call-id' => $main_call, 'to-tag' => $a_tag, 'source-tag' => $b_tag }, 'Failed to stop inject');
 		check_audio('ordinary', \@peers, ["\xdf", "\xef", undef, undef], { unchanged => [1] });
 		check_player('ordinary', $main_call, $a_tag, $explicit_player);
 		inject('inject start', 'start C', $main_call, $a_tag, $c_tag, $c_source_call);
@@ -808,6 +810,65 @@ sub exercise_seek {
 }
 
 
+# counts the packets carrying the given payload that the peer receives over the given time
+sub count_payload {
+	my ($peer, $payload, $duration) = @_;
+	my $selector = IO::Select->new($peer->{socket});
+	my $deadline = clock_gettime(CLOCK_MONOTONIC) + $duration;
+	my $count = 0;
+	while ((my $wait = $deadline - clock_gettime(CLOCK_MONOTONIC)) > 0)
+	{
+		next unless $selector->can_read($wait);
+		while (defined $peer->{socket}->recv(my $packet, 2048, MSG_DONTWAIT))
+		{
+			$count++ if length($packet) == 172 && substr($packet, 12) eq $payload x 160;
+		}
+	}
+	return $count;
+}
+
+
+# inject stop removes a pub/sub subscription that inject start found already in place,
+# as inject start refuses only an offer/answer one
+sub exercise_pubsub_inject_stop {
+	my @sockets = new_call(map { ['198.51.100.14', $_] } (6050, 6052, 6054));
+	my ($call, $a_tag, $b_tag) = (cid(), ft(), tt());
+	my $c_tag = "$a_tag-c";
+	my ($port_b) = negotiate('offer', 'pub/sub offer',
+		{ 'call-id' => $call, 'from-tag' => $a_tag }, 6050, 'sendrecv');
+	my ($port_a) = negotiate('answer', 'pub/sub answer',
+		{ 'call-id' => $call, 'from-tag' => $a_tag, 'to-tag' => $b_tag }, 6052, 'sendrecv');
+	my ($port_c) = negotiate('publish', 'pub/sub source C',
+		{ 'call-id' => $call, 'from-tag' => $c_tag }, 6054, 'sendonly');
+	my @ports = ($port_a, $port_b, $port_c);
+	my @payloads = ("\xef", "\xdf", "\xcf");
+	my @peers = map {
+		{ socket => $sockets[$_], port => $ports[$_], payload => $payloads[$_],
+			sequence => 1000, timestamp => 8000, ssrc => 0x12340000 + $_ }
+	} (0 .. 2);
+	my %injection = ('call-id' => $call, 'to-tag' => $a_tag, 'source-tag' => $c_tag);
+	my $sender = start_sender(\@peers);
+	my $ok = eval {
+		check_audio('ordinary', \@peers, ["\xdf", "\xef", undef], { unchanged => [1] });
+		rtpe_req('connect', 'pub/sub C into A',
+			{ 'call-id' => $call, 'from-tag' => $c_tag, 'to-tag' => $a_tag, flags => ['directional'] });
+		cmp_ok count_payload($peers[0], "\xcf", 0.6), '>=', 10, 'A receives C through pub/sub';
+		inject('inject start', 'inject start over pub/sub', $call, $a_tag, $c_tag);
+		cmp_ok count_payload($peers[0], "\xcf", 0.6), '>=', 10, 'A still receives C after inject start';
+		inject('inject stop', 'inject stop over pub/sub', $call, $a_tag, $c_tag);
+		inject_error('inject stop', 'pub/sub already stopped', \%injection, 'Failed to stop inject');
+		drain_audio(\@peers, 0.1);
+		is count_payload($peers[0], "\xcf", 0.6), 0, 'A no longer receives C';
+		check_audio('ordinary after pub/sub stop', \@peers, ["\xdf", "\xef", undef], { unchanged => [1] });
+		1;
+	};
+	my $error = $@;
+	stop_sender($sender);
+	die $error unless $ok;
+	rtpe_req('delete', 'delete pub/sub call', { 'call-id' => $call });
+}
+
+
 sub drain_audio {
 	my ($peers, $duration) = @_;
 	my $selector = IO::Select->new(map { $_->{socket} } @$peers);
@@ -988,6 +1049,7 @@ subtest 'delete B during bidirectional injection' => sub { exercise_bidirectiona
 subtest 'delete bidirectional injection endpoint' => sub { exercise_bidirectional_injection(0); };
 subtest 'delayed delete of bidirectional injection endpoint' => sub { exercise_bidirectional_injection(1); };
 subtest 'same call' => sub { exercise_injection({}); };
+subtest 'inject stop removes a pub/sub subscription found in place' => \&exercise_pubsub_inject_stop;
 subtest 'the sender numbering continues after injection' => sub { exercise_sequence_continuity(0, 0); };
 subtest 'the sender numbering continues across 65535 after injection' => sub {
 	exercise_sequence_continuity(0, 0, start => 65500);
