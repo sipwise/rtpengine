@@ -5852,8 +5852,8 @@ static void codec_store_merge(struct codec_store *dst, struct codec_store *src) 
 				GINT_TO_POINTER(pt->payload_type));
 		if (old_pt)
 			__codec_store_delete_link(old_pt->prefs_link, dst);
-
-		pt->removed = 1;
+		else
+			pt->removed = 1;
 		codec_store_add_raw_link(dst, pt, dst->codec_prefs.head);
 	}
 
