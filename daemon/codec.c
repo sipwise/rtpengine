@@ -1461,27 +1461,359 @@ static bool __offered_dtmf_pt(struct call_media *source, rtp_payload_type *pt, s
 	return true;
 }
 
+
+struct codec_handler_update_ctx {
+	struct call_media *source;
+	struct call_media *sink;
+	struct call_monologue *source_ml;
+	struct call_monologue *sink_ml;
+	GSList *passthrough_handlers;
+	supp_ht supplemental_srcs;
+	rtp_payload_type *pref_dest_codec;
+	supp_ht supplemental_sinks;
+	GHashTable *output_transcoders;
+	struct chu_args a;
+	bool use_ssrc_passthrough;
+	bool do_pcm_dtmf_blocking;
+	bool do_dtmf_blocking;
+	bool do_dtmf_detect;
+	bool force_transcoding;
+	bool use_audio_player;
+	bool is_transcoding;
+};
+
+
+static void codec_handler_update(struct codec_handler_update_ctx *c, rtp_payload_type *pt) {
+	rtp_payload_type *sink_pt = NULL;
+
+	g_autoptr(GTree) codec_preferences = codec_make_prefs_tree(pt, &c->sink->codecs);
+
+	ilogs(codec, LOG_DEBUG, "Checking source codec " STR_FORMAT "/" STR_FORMAT " (%i)",
+			STR_FMT(&pt->encoding_with_full_params),
+			STR_FMT0(&pt->format_parameters),
+			pt->payload_type);
+
+	struct codec_handler *handler = __get_pt_handler(c->source, pt, c->sink);
+
+	// check our own support for this codec
+	if (!codec_supported(pt)) {
+		// not supported
+		ilogs(codec, LOG_DEBUG, "No codec support for " STR_FORMAT "/" STR_FORMAT,
+				STR_FMT(&pt->encoding_with_params),
+				STR_FMT0(&pt->format_parameters));
+		__make_passthrough_gsl(handler, &c->passthrough_handlers, NULL, NULL, c->use_ssrc_passthrough);
+		return;
+	}
+
+	// fill matching supp codecs
+	rtp_payload_type *src_dtmf_pt = __supp_payload_type(c->supplemental_srcs, pt->clock_rate,
+			"telephone-event");
+	rtp_payload_type *src_cn_pt = __supp_payload_type(c->supplemental_srcs, pt->clock_rate,
+			"CN");
+	bool pcm_dtmf_detect = false;
+
+	// find the matching sink codec
+
+	if (!sink_pt) {
+		// can we send the same codec that we want to receive?
+		sink_pt = t_hash_table_lookup(c->sink->codecs.codecs,
+				GINT_TO_POINTER(pt->payload_type));
+		// is it actually the same?
+		if (sink_pt && !rtp_payload_type_eq_compat(pt, sink_pt))
+			sink_pt = NULL;
+	}
+
+	if (!sink_pt) {
+		// no matching/identical output codec. maybe we have the same output codec,
+		// but with a different payload type or a different format?
+		if (!c->a.allow_asymmetric || pt->for_transcoding || pt->codec_def->supplemental)
+			sink_pt = codec_store_find_compatible(&c->sink->codecs, pt);
+		else
+			sink_pt = pt;
+	}
+
+	rtp_payload_type *weighted_pref_dest_codec = NULL;
+	if (codec_preferences)
+		weighted_pref_dest_codec = rtpe_g_tree_first(codec_preferences);
+	if (!weighted_pref_dest_codec)
+		weighted_pref_dest_codec = c->pref_dest_codec;
+
+	if (sink_pt && !pt->codec_def->supplemental) {
+		// we have a matching output codec. do we actually want to use it, or
+		// do we want to transcode to something else?
+		// ignore the preference here - for now, all `for_transcoding` codecs
+		// take preference
+		if (weighted_pref_dest_codec && weighted_pref_dest_codec->for_transcoding)
+			sink_pt = weighted_pref_dest_codec;
+	}
+
+	// ignore DTMF sink if we're blocking DTMF in PCM replacement mode
+	if (c->do_pcm_dtmf_blocking && sink_pt && sink_pt->codec_def && sink_pt->codec_def->dtmf)
+		sink_pt = NULL;
+
+	// still no output? pick the preferred sink codec
+	if (!sink_pt)
+		sink_pt = weighted_pref_dest_codec;
+
+	if (!sink_pt) {
+		ilogs(codec, LOG_DEBUG, "No suitable output codec for " STR_FORMAT "/" STR_FORMAT,
+				STR_FMT(&pt->encoding_with_params),
+				STR_FMT0(&pt->format_parameters));
+		__make_passthrough_gsl(handler, &c->passthrough_handlers, src_dtmf_pt, src_cn_pt,
+				c->use_ssrc_passthrough);
+		return;
+	}
+
+	// sink_pt has been determined here now.
+
+	ilogs(codec, LOG_DEBUG, "Sink codec for " STR_FORMAT "/" STR_FORMAT
+		" is " STR_FORMAT "/" STR_FORMAT " (%i)",
+			STR_FMT(&pt->encoding_with_params),
+			STR_FMT0(&pt->format_parameters),
+			STR_FMT(&sink_pt->encoding_with_full_params),
+			STR_FMT0(&sink_pt->format_parameters),
+			sink_pt->payload_type);
+
+sink_pt_fixed:;
+	// we have found a usable output codec. gather matching output supp codecs
+	rtp_payload_type *sink_dtmf_pt = __supp_payload_type(c->supplemental_sinks,
+			sink_pt->clock_rate, "telephone-event");
+	rtp_payload_type *sink_cn_pt = __supp_payload_type(c->supplemental_sinks,
+			sink_pt->clock_rate, "CN");
+	if (c->a.allow_asymmetric) {
+		if (src_dtmf_pt && (!sink_dtmf_pt || !rtp_payload_type_fmt_cmp(sink_dtmf_pt, src_dtmf_pt))) {
+			rtp_payload_type *compat = codec_store_find_compatible(&c->sink->codecs, src_dtmf_pt);
+			if (compat)
+				sink_dtmf_pt = src_dtmf_pt;
+		}
+		if (src_cn_pt && (!sink_cn_pt || !rtp_payload_type_fmt_cmp(sink_cn_pt, src_cn_pt))) {
+			rtp_payload_type *compat = codec_store_find_compatible(&c->sink->codecs, src_cn_pt);
+			if (compat)
+				sink_cn_pt = src_cn_pt;
+		}
+	}
+	rtp_payload_type *real_sink_dtmf_pt = NULL; // for DTMF delay
+
+	// XXX synthesise missing supp codecs according to codec tracker XXX needed?
+
+	if (!c->a.flags) {
+		// second pass going through the offerer codecs during an answer:
+		// if an answer rejected a supplemental codec that isn't marked for transcoding,
+		// reject it on the sink side as well
+		if (sink_dtmf_pt && !src_dtmf_pt && !sink_dtmf_pt->for_transcoding)
+			sink_dtmf_pt = NULL;
+		if (sink_cn_pt && !src_cn_pt && !sink_cn_pt->for_transcoding)
+			sink_cn_pt = NULL;
+	}
+
+	// do we need DTMF detection?
+	if (!pt->codec_def->supplemental && !src_dtmf_pt && sink_dtmf_pt
+			&& sink_dtmf_pt->for_transcoding)
+		pcm_dtmf_detect = true;
+
+	if (ML_ISSET(c->source_ml, DETECT_DTMF))
+		pcm_dtmf_detect = true;
+
+	// special mode for DTMF blocking
+	if (c->do_pcm_dtmf_blocking) {
+		real_sink_dtmf_pt = sink_dtmf_pt; // remember for DTMF delay
+		sink_dtmf_pt = NULL; // always transcode DTMF to PCM
+
+		// enable DSP if we expect DTMF to be carried as PCM
+		if (!src_dtmf_pt)
+			pcm_dtmf_detect = true;
+	}
+	else if (c->do_dtmf_blocking && !pcm_dtmf_detect) {
+		// we only need the DSP if there's no DTMF payload present, as otherwise
+		// we expect DTMF event packets
+		if (!src_dtmf_pt)
+			pcm_dtmf_detect = true;
+	}
+
+	// same logic if we need to detect DTMF
+	if (c->do_dtmf_detect && !pcm_dtmf_detect) {
+		if (!src_dtmf_pt)
+			pcm_dtmf_detect = true;
+	}
+
+	if (pcm_dtmf_detect) {
+		if (sink_dtmf_pt)
+			ilogs(codec, LOG_DEBUG, "Enabling PCM DTMF detection from " STR_FORMAT
+				"/" STR_FORMAT " to " STR_FORMAT
+				"/" STR_FORMAT "/" STR_FORMAT "/" STR_FORMAT,
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&sink_pt->encoding_with_params),
+					STR_FMT0(&sink_pt->format_parameters),
+					STR_FMT(&sink_dtmf_pt->encoding_with_params),
+					STR_FMT0(&sink_dtmf_pt->format_parameters));
+		else
+			ilogs(codec, LOG_DEBUG, "Enabling PCM DTMF detection from " STR_FORMAT
+				"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&sink_pt->encoding_with_params),
+					STR_FMT0(&sink_pt->format_parameters));
+	}
+
+	// we can now decide whether we can do passthrough, or transcode
+
+	// different codecs? this will only be true for non-supplemental codecs
+	if (!c->a.allow_asymmetric && pt->payload_type != sink_pt->payload_type)
+		goto transcode;
+	if (!rtp_payload_type_fmt_eq_nf(pt, sink_pt))
+		goto transcode;
+
+	// supplemental codecs are always matched up. we want them as passthrough if
+	// possible. skip checks that are only applicable for real codecs
+	if (!pt->codec_def->supplemental) {
+		// different ptime?
+		if (sink_pt->ptime && pt->ptime && sink_pt->ptime != pt->ptime) {
+			if (MEDIA_ISSET(c->sink, PTIME_OVERRIDE) || MEDIA_ISSET(c->source, PTIME_OVERRIDE)) {
+				ilogs(codec, LOG_DEBUG, "Mismatched ptime between source and sink (%i <> %i), "
+						"enabling transcoding",
+					sink_pt->ptime, pt->ptime);
+				goto transcode;
+			}
+			ilogs(codec, LOG_DEBUG, "Mismatched ptime between source and sink (%i <> %i), "
+					"but no override requested",
+				sink_pt->ptime, pt->ptime);
+		}
+
+		if (c->force_transcoding)
+			goto transcode;
+
+		// compare supplemental codecs
+		// DTMF
+		if (pcm_dtmf_detect)
+			goto transcode;
+		if (src_dtmf_pt && (src_dtmf_pt->for_transcoding || c->do_pcm_dtmf_blocking) && !sink_dtmf_pt) {
+			ilogs(codec, LOG_DEBUG, "Transcoding DTMF events to PCM from " STR_FORMAT
+				"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&sink_pt->encoding_with_params),
+					STR_FMT0(&sink_pt->format_parameters));
+			goto transcode;
+		}
+		// CN
+		if (!src_cn_pt && sink_cn_pt && sink_cn_pt->for_transcoding) {
+			ilogs(codec, LOG_DEBUG, "Enabling CN silence detection from " STR_FORMAT
+				"/" STR_FORMAT " to " STR_FORMAT
+				"/" STR_FORMAT "/" STR_FORMAT "/" STR_FORMAT,
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&sink_pt->encoding_with_params),
+					STR_FMT0(&sink_pt->format_parameters),
+					STR_FMT(&sink_cn_pt->encoding_with_params),
+					STR_FMT0(&sink_cn_pt->format_parameters));
+			goto transcode;
+		}
+		if (src_cn_pt && src_cn_pt->for_transcoding && !sink_cn_pt) {
+			ilogs(codec, LOG_DEBUG, "Transcoding CN packets to PCM from " STR_FORMAT
+				"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&sink_pt->encoding_with_params),
+					STR_FMT0(&sink_pt->format_parameters));
+			goto transcode;
+		}
+	}
+
+	// force transcoding if we want DTMF injection and there's no DTMF PT
+	if (!sink_dtmf_pt && ML_ISSET(c->sink_ml, INJECT_DTMF))
+		goto transcode;
+
+	// everything matches - we can do passthrough
+	ilogs(codec, LOG_DEBUG, "Sink supports codec " STR_FORMAT "/" STR_FORMAT
+		" (%i) for passthrough (to %i)",
+			STR_FMT(&pt->encoding_with_params),
+			STR_FMT0(&pt->format_parameters),
+			pt->payload_type,
+			sink_pt->payload_type);
+	__make_passthrough_gsl(handler, &c->passthrough_handlers, sink_dtmf_pt, sink_cn_pt,
+			c->use_ssrc_passthrough);
+	return;
+
+transcode:
+	// enable audio player if not explicitly disabled
+	if (!c->use_audio_player && ((rtpe_config.use_audio_player == UAP_TRANSCODING
+				&& (!c->a.flags || c->a.flags->audio_player != AP_OFF))
+			|| (c->a.flags && c->a.flags->audio_player == AP_TRANSCODING)))
+	{
+		c->use_audio_player = true;
+		MEDIA_SET(c->sink, AUDIO_PLAYER_IMPLICIT);
+	}
+
+	if (c->use_audio_player) {
+		// when using the audio player, everything must decode to the same
+		// format that is appropriate for the audio player
+		if (sink_pt != c->pref_dest_codec && c->pref_dest_codec) {
+			ilogs(codec, LOG_DEBUG, "Switching sink codec for " STR_FORMAT "/" STR_FORMAT
+				" to " STR_FORMAT "/" STR_FORMAT " (%i) due to usage of audio player",
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					STR_FMT(&c->pref_dest_codec->encoding_with_full_params),
+					STR_FMT0(&c->pref_dest_codec->format_parameters),
+					c->pref_dest_codec->payload_type);
+			sink_pt = c->pref_dest_codec;
+			c->force_transcoding = true;
+			goto sink_pt_fixed;
+		}
+	}
+	// look up the reverse side of this payload type, which is the decoder to our
+	// encoder. if any codec options such as bitrate were set during an offer,
+	// they're in the decoder PT. copy them to the encoder PT.
+	rtp_payload_type *reverse_pt = t_hash_table_lookup(c->sink->codecs.codecs,
+			GINT_TO_POINTER(sink_pt->payload_type));
+	if (reverse_pt) {
+		if (!sink_pt->bitrate)
+			sink_pt->bitrate = reverse_pt->bitrate;
+		if (!sink_pt->codec_opts.len)
+			sink_pt->codec_opts = call_str_cpy(&reverse_pt->codec_opts);
+	}
+	c->is_transcoding = true;
+	if (!c->use_audio_player)
+		__make_transcoder(handler, sink_pt, c->output_transcoders,
+				sink_dtmf_pt ? sink_dtmf_pt->payload_type : -1,
+				pcm_dtmf_detect, sink_cn_pt ? sink_cn_pt->payload_type : -1);
+	else
+		__make_audio_player_decoder(handler, sink_pt, pcm_dtmf_detect);
+	// for DTMF delay: we pretend that there is no output DTMF payload type (sink_dtmf_pt == NULL)
+	// so that DTMF is converted to audio (so it can be replaced with silence). we still want
+	// to output DTMF event packets when we can though, so we need to remember the DTMF payload
+	// type here.
+	handler->real_dtmf_payload_type = real_sink_dtmf_pt ? real_sink_dtmf_pt->payload_type : -1;
+	__check_dtmf_injector(c->source, c->sink, handler, c->output_transcoders);
+}
+
+
 /**
  * receiver - media / sink - other_media
  * call must be locked in W
  */
 void __codec_handlers_update(struct call_media *source, struct call_media *sink,
-		struct chu_args a)
+		const struct chu_args a)
 {
-	struct call_monologue *source_ml = source->monologue;
-	struct call_monologue *sink_ml = sink->monologue;
+	struct codec_handler_update_ctx c = {
+		.sink = sink,
+		.source = source,
+		.source_ml = source->monologue,
+		.sink_ml = sink->monologue,
+		.a = a,
+	};
 
-	if (!source_ml || !sink_ml)
+	if (!c.source_ml || !c.sink_ml)
 		return;
 
-	bool use_audio_player = codec_update_audio_player_flags(sink, a.flags);
+	c.use_audio_player = codec_update_audio_player_flags(sink, a.flags);
 
 	/* required for updating the transcoding attrs of subscriber */
 	struct media_subscription *ms = call_get_media_subscription(source->media_subscribers_ht, sink);
 
 	ilogs(codec, LOG_DEBUG, "Setting up codec handlers for " STR_FORMAT_M " #%u -> " STR_FORMAT_M " #%u",
-			STR_FMT_M(&source_ml->tag), source->index,
-			STR_FMT_M(&sink_ml->tag), sink->index);
+			STR_FMT_M(&c.source_ml->tag), source->index,
+			STR_FMT_M(&c.sink_ml->tag), sink->index);
 
 	if (a.reset_transcoding && ms)
 		ms->attrs.transcoding = false;
@@ -1528,360 +1860,54 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 	codec_handlers_stop(&source->codec_handlers_store, sink, a.clear_delay_buffer);
 	// XXX this can cause unnecessary shutdown/resets of codec handlers
 
-	bool is_transcoding = false;
 	source->rtcp_handler = NULL;
 	source->dtmf_count = 0;
-	GSList *passthrough_handlers = NULL;
 
 	// first gather info about what we can send
 	g_auto(supp_ht) supplemental_sinks_store = {0};
-	supp_ht supplemental_sinks = a.supp_sinks;
-	rtp_payload_type *pref_dest_codec = a.pref_dest_codec;
-	if (!pref_dest_codec && !t_hash_table_is_set(supplemental_sinks)) {
-		check_codec_list(&supplemental_sinks_store, &pref_dest_codec, sink);
-		supplemental_sinks = supplemental_sinks_store;
+	c.supplemental_sinks = a.supp_sinks;
+	c.pref_dest_codec = a.pref_dest_codec;
+	if (!c.pref_dest_codec && !t_hash_table_is_set(c.supplemental_sinks)) {
+		check_codec_list(&supplemental_sinks_store, &c.pref_dest_codec, sink);
+		c.supplemental_sinks = supplemental_sinks_store;
 	}
 
 	// then do the same with what we can receive
-	g_auto(supp_ht) supplemental_srcs;
-	check_codec_list(&supplemental_srcs, NULL, source);
+	check_codec_list(&c.supplemental_srcs, NULL, source);
 
 	// if multiple input codecs transcode to the same output codec, we want to make sure
 	// that all the decoders output their media to the same encoder. we use the destination
 	// payload type to keep track of this.
-	g_autoptr(GHashTable) output_transcoders = g_hash_table_new(g_direct_hash, g_direct_equal);
+	c.output_transcoders = g_hash_table_new(g_direct_hash, g_direct_equal);
 
-	enum block_dtmf_mode dtmf_block_mode = dtmf_get_block_mode(NULL, source_ml);
-	bool do_pcm_dtmf_blocking = is_pcm_dtmf_block_mode(dtmf_block_mode);
-	bool do_dtmf_blocking = is_dtmf_replace_mode(dtmf_block_mode);
+	enum block_dtmf_mode dtmf_block_mode = dtmf_get_block_mode(NULL, c.source_ml);
+	c.do_pcm_dtmf_blocking = is_pcm_dtmf_block_mode(dtmf_block_mode);
+	c.do_dtmf_blocking = is_dtmf_replace_mode(dtmf_block_mode);
 
-	if (source_ml->dtmf_delay) // received DTMF must be replaced by silence initially, therefore:
-		do_pcm_dtmf_blocking = true;
+	if (c.source_ml->dtmf_delay) // received DTMF must be replaced by silence initially, therefore:
+		c.do_pcm_dtmf_blocking = true;
 
-	bool do_dtmf_detect = false;
-	if (source_ml->num_dtmf_triggers)
-		do_dtmf_detect = true;
+	if (c.source_ml->num_dtmf_triggers)
+		c.do_dtmf_detect = true;
 
 	if (a.flags && a.flags->inject_dtmf)
-		ML_SET(sink_ml, INJECT_DTMF);
+		ML_SET(c.sink_ml, INJECT_DTMF);
 
-	bool use_ssrc_passthrough = MEDIA_ISSET(source, ECHO) || ML_ISSET(sink_ml, INJECT_DTMF);
+	c.use_ssrc_passthrough = MEDIA_ISSET(source, ECHO) || ML_ISSET(c.sink_ml, INJECT_DTMF);
 
 	// do we have to force everything through the transcoding engine even if codecs match?
-	bool force_transcoding = do_pcm_dtmf_blocking || do_dtmf_blocking || use_audio_player;
-	if ( (a.flags && a.flags->force_transcoding) || ML_ISSET(sink_ml, FORCE_TRANSCODING)) {
+	c.force_transcoding = c.do_pcm_dtmf_blocking || c.do_dtmf_blocking || c.use_audio_player;
+	if ( (a.flags && a.flags->force_transcoding) || ML_ISSET(c.sink_ml, FORCE_TRANSCODING)) {
 		ilogs(codec, LOG_DEBUG, "Flag force-transcoding exist");
-		force_transcoding = true;
-		ML_SET(sink_ml, FORCE_TRANSCODING);
+		c.force_transcoding = true;
+		ML_SET(c.sink_ml, FORCE_TRANSCODING);
 	}
 
 	bool offered = false;
 
 	for (__auto_type l = source->codecs.codec_prefs.head; l; ) {
-		rtp_payload_type *pt = l->data;
-		rtp_payload_type *sink_pt = NULL;
+		codec_handler_update(&c, l->data);
 
-		g_autoptr(GTree) codec_preferences = codec_make_prefs_tree(pt, &sink->codecs);
-
-		ilogs(codec, LOG_DEBUG, "Checking source codec " STR_FORMAT "/" STR_FORMAT " (%i)",
-				STR_FMT(&pt->encoding_with_full_params),
-				STR_FMT0(&pt->format_parameters),
-				pt->payload_type);
-
-		struct codec_handler *handler = __get_pt_handler(source, pt, sink);
-
-		// check our own support for this codec
-		if (!codec_supported(pt)) {
-			// not supported
-			ilogs(codec, LOG_DEBUG, "No codec support for " STR_FORMAT "/" STR_FORMAT,
-					STR_FMT(&pt->encoding_with_params),
-					STR_FMT0(&pt->format_parameters));
-			__make_passthrough_gsl(handler, &passthrough_handlers, NULL, NULL, use_ssrc_passthrough);
-			goto next;
-		}
-
-		// fill matching supp codecs
-		rtp_payload_type *src_dtmf_pt = __supp_payload_type(supplemental_srcs, pt->clock_rate,
-				"telephone-event");
-		rtp_payload_type *src_cn_pt = __supp_payload_type(supplemental_srcs, pt->clock_rate,
-				"CN");
-		bool pcm_dtmf_detect = false;
-
-		// find the matching sink codec
-
-		if (!sink_pt) {
-			// can we send the same codec that we want to receive?
-			sink_pt = t_hash_table_lookup(sink->codecs.codecs,
-					GINT_TO_POINTER(pt->payload_type));
-			// is it actually the same?
-			if (sink_pt && !rtp_payload_type_eq_compat(pt, sink_pt))
-				sink_pt = NULL;
-		}
-
-		if (!sink_pt) {
-			// no matching/identical output codec. maybe we have the same output codec,
-			// but with a different payload type or a different format?
-			if (!a.allow_asymmetric || pt->for_transcoding || pt->codec_def->supplemental)
-				sink_pt = codec_store_find_compatible(&sink->codecs, pt);
-			else
-				sink_pt = pt;
-		}
-
-		rtp_payload_type *weighted_pref_dest_codec = NULL;
-		if (codec_preferences)
-			weighted_pref_dest_codec = rtpe_g_tree_first(codec_preferences);
-		if (!weighted_pref_dest_codec)
-			weighted_pref_dest_codec = pref_dest_codec;
-
-		if (sink_pt && !pt->codec_def->supplemental) {
-			// we have a matching output codec. do we actually want to use it, or
-			// do we want to transcode to something else?
-			// ignore the preference here - for now, all `for_transcoding` codecs
-			// take preference
-			if (weighted_pref_dest_codec && weighted_pref_dest_codec->for_transcoding)
-				sink_pt = weighted_pref_dest_codec;
-		}
-
-		// ignore DTMF sink if we're blocking DTMF in PCM replacement mode
-		if (do_pcm_dtmf_blocking && sink_pt && sink_pt->codec_def && sink_pt->codec_def->dtmf)
-			sink_pt = NULL;
-
-		// still no output? pick the preferred sink codec
-		if (!sink_pt)
-			sink_pt = weighted_pref_dest_codec;
-
-		if (!sink_pt) {
-			ilogs(codec, LOG_DEBUG, "No suitable output codec for " STR_FORMAT "/" STR_FORMAT,
-					STR_FMT(&pt->encoding_with_params),
-					STR_FMT0(&pt->format_parameters));
-			__make_passthrough_gsl(handler, &passthrough_handlers, src_dtmf_pt, src_cn_pt,
-					use_ssrc_passthrough);
-			goto next;
-		}
-
-		// sink_pt has been determined here now.
-
-		ilogs(codec, LOG_DEBUG, "Sink codec for " STR_FORMAT "/" STR_FORMAT
-			" is " STR_FORMAT "/" STR_FORMAT " (%i)",
-				STR_FMT(&pt->encoding_with_params),
-				STR_FMT0(&pt->format_parameters),
-				STR_FMT(&sink_pt->encoding_with_full_params),
-				STR_FMT0(&sink_pt->format_parameters),
-				sink_pt->payload_type);
-
-sink_pt_fixed:;
-		// we have found a usable output codec. gather matching output supp codecs
-		rtp_payload_type *sink_dtmf_pt = __supp_payload_type(supplemental_sinks,
-				sink_pt->clock_rate, "telephone-event");
-		rtp_payload_type *sink_cn_pt = __supp_payload_type(supplemental_sinks,
-				sink_pt->clock_rate, "CN");
-		if (a.allow_asymmetric) {
-			if (src_dtmf_pt && (!sink_dtmf_pt || !rtp_payload_type_fmt_cmp(sink_dtmf_pt, src_dtmf_pt))) {
-				rtp_payload_type *compat = codec_store_find_compatible(&sink->codecs, src_dtmf_pt);
-				if (compat)
-					sink_dtmf_pt = src_dtmf_pt;
-			}
-			if (src_cn_pt && (!sink_cn_pt || !rtp_payload_type_fmt_cmp(sink_cn_pt, src_cn_pt))) {
-				rtp_payload_type *compat = codec_store_find_compatible(&sink->codecs, src_cn_pt);
-				if (compat)
-					sink_cn_pt = src_cn_pt;
-			}
-		}
-		rtp_payload_type *real_sink_dtmf_pt = NULL; // for DTMF delay
-
-		// XXX synthesise missing supp codecs according to codec tracker XXX needed?
-
-		if (!a.flags) {
-			// second pass going through the offerer codecs during an answer:
-			// if an answer rejected a supplemental codec that isn't marked for transcoding,
-			// reject it on the sink side as well
-			if (sink_dtmf_pt && !src_dtmf_pt && !sink_dtmf_pt->for_transcoding)
-				sink_dtmf_pt = NULL;
-			if (sink_cn_pt && !src_cn_pt && !sink_cn_pt->for_transcoding)
-				sink_cn_pt = NULL;
-		}
-
-		// do we need DTMF detection?
-		if (!pt->codec_def->supplemental && !src_dtmf_pt && sink_dtmf_pt
-				&& sink_dtmf_pt->for_transcoding)
-			pcm_dtmf_detect = true;
-
-		if (ML_ISSET(source_ml, DETECT_DTMF))
-			pcm_dtmf_detect = true;
-
-		// special mode for DTMF blocking
-		if (do_pcm_dtmf_blocking) {
-			real_sink_dtmf_pt = sink_dtmf_pt; // remember for DTMF delay
-			sink_dtmf_pt = NULL; // always transcode DTMF to PCM
-
-			// enable DSP if we expect DTMF to be carried as PCM
-			if (!src_dtmf_pt)
-				pcm_dtmf_detect = true;
-		}
-		else if (do_dtmf_blocking && !pcm_dtmf_detect) {
-			// we only need the DSP if there's no DTMF payload present, as otherwise
-			// we expect DTMF event packets
-			if (!src_dtmf_pt)
-				pcm_dtmf_detect = true;
-		}
-
-		// same logic if we need to detect DTMF
-		if (do_dtmf_detect && !pcm_dtmf_detect) {
-			if (!src_dtmf_pt)
-				pcm_dtmf_detect = true;
-		}
-
-		if (pcm_dtmf_detect) {
-			if (sink_dtmf_pt)
-				ilogs(codec, LOG_DEBUG, "Enabling PCM DTMF detection from " STR_FORMAT
-					"/" STR_FORMAT " to " STR_FORMAT
-					"/" STR_FORMAT "/" STR_FORMAT "/" STR_FORMAT,
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&sink_pt->encoding_with_params),
-						STR_FMT0(&sink_pt->format_parameters),
-						STR_FMT(&sink_dtmf_pt->encoding_with_params),
-						STR_FMT0(&sink_dtmf_pt->format_parameters));
-			else
-				ilogs(codec, LOG_DEBUG, "Enabling PCM DTMF detection from " STR_FORMAT
-					"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&sink_pt->encoding_with_params),
-						STR_FMT0(&sink_pt->format_parameters));
-		}
-
-		// we can now decide whether we can do passthrough, or transcode
-
-		// different codecs? this will only be true for non-supplemental codecs
-		if (!a.allow_asymmetric && pt->payload_type != sink_pt->payload_type)
-			goto transcode;
-		if (!rtp_payload_type_fmt_eq_nf(pt, sink_pt))
-			goto transcode;
-
-		// supplemental codecs are always matched up. we want them as passthrough if
-		// possible. skip checks that are only applicable for real codecs
-		if (!pt->codec_def->supplemental) {
-			// different ptime?
-			if (sink_pt->ptime && pt->ptime && sink_pt->ptime != pt->ptime) {
-				if (MEDIA_ISSET(sink, PTIME_OVERRIDE) || MEDIA_ISSET(source, PTIME_OVERRIDE)) {
-					ilogs(codec, LOG_DEBUG, "Mismatched ptime between source and sink (%i <> %i), "
-							"enabling transcoding",
-						sink_pt->ptime, pt->ptime);
-					goto transcode;
-				}
-				ilogs(codec, LOG_DEBUG, "Mismatched ptime between source and sink (%i <> %i), "
-						"but no override requested",
-					sink_pt->ptime, pt->ptime);
-			}
-
-			if (force_transcoding)
-				goto transcode;
-
-			// compare supplemental codecs
-			// DTMF
-			if (pcm_dtmf_detect)
-				goto transcode;
-			if (src_dtmf_pt && (src_dtmf_pt->for_transcoding || do_pcm_dtmf_blocking) && !sink_dtmf_pt) {
-				ilogs(codec, LOG_DEBUG, "Transcoding DTMF events to PCM from " STR_FORMAT
-					"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&sink_pt->encoding_with_params),
-						STR_FMT0(&sink_pt->format_parameters));
-				goto transcode;
-			}
-			// CN
-			if (!src_cn_pt && sink_cn_pt && sink_cn_pt->for_transcoding) {
-				ilogs(codec, LOG_DEBUG, "Enabling CN silence detection from " STR_FORMAT
-					"/" STR_FORMAT " to " STR_FORMAT
-					"/" STR_FORMAT "/" STR_FORMAT "/" STR_FORMAT,
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&sink_pt->encoding_with_params),
-						STR_FMT0(&sink_pt->format_parameters),
-						STR_FMT(&sink_cn_pt->encoding_with_params),
-						STR_FMT0(&sink_cn_pt->format_parameters));
-				goto transcode;
-			}
-			if (src_cn_pt && src_cn_pt->for_transcoding && !sink_cn_pt) {
-				ilogs(codec, LOG_DEBUG, "Transcoding CN packets to PCM from " STR_FORMAT
-					"/" STR_FORMAT " to " STR_FORMAT "/" STR_FORMAT,
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&sink_pt->encoding_with_params),
-						STR_FMT0(&sink_pt->format_parameters));
-				goto transcode;
-			}
-		}
-
-		// force transcoding if we want DTMF injection and there's no DTMF PT
-		if (!sink_dtmf_pt && ML_ISSET(sink_ml, INJECT_DTMF))
-			goto transcode;
-
-		// everything matches - we can do passthrough
-		ilogs(codec, LOG_DEBUG, "Sink supports codec " STR_FORMAT "/" STR_FORMAT
-			" (%i) for passthrough (to %i)",
-				STR_FMT(&pt->encoding_with_params),
-				STR_FMT0(&pt->format_parameters),
-				pt->payload_type,
-				sink_pt->payload_type);
-		__make_passthrough_gsl(handler, &passthrough_handlers, sink_dtmf_pt, sink_cn_pt,
-				use_ssrc_passthrough);
-		goto next;
-
-transcode:
-		// enable audio player if not explicitly disabled
-		if (!use_audio_player && ((rtpe_config.use_audio_player == UAP_TRANSCODING
-					&& (!a.flags || a.flags->audio_player != AP_OFF))
-				|| (a.flags && a.flags->audio_player == AP_TRANSCODING)))
-		{
-			use_audio_player = true;
-			MEDIA_SET(sink, AUDIO_PLAYER_IMPLICIT);
-		}
-
-		if (use_audio_player) {
-			// when using the audio player, everything must decode to the same
-			// format that is appropriate for the audio player
-			if (sink_pt != pref_dest_codec && pref_dest_codec) {
-				ilogs(codec, LOG_DEBUG, "Switching sink codec for " STR_FORMAT "/" STR_FORMAT
-					" to " STR_FORMAT "/" STR_FORMAT " (%i) due to usage of audio player",
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters),
-						STR_FMT(&pref_dest_codec->encoding_with_full_params),
-						STR_FMT0(&pref_dest_codec->format_parameters),
-						pref_dest_codec->payload_type);
-				sink_pt = pref_dest_codec;
-				force_transcoding = true;
-				goto sink_pt_fixed;
-			}
-		}
-		// look up the reverse side of this payload type, which is the decoder to our
-		// encoder. if any codec options such as bitrate were set during an offer,
-		// they're in the decoder PT. copy them to the encoder PT.
-		rtp_payload_type *reverse_pt = t_hash_table_lookup(sink->codecs.codecs,
-				GINT_TO_POINTER(sink_pt->payload_type));
-		if (reverse_pt) {
-			if (!sink_pt->bitrate)
-				sink_pt->bitrate = reverse_pt->bitrate;
-			if (!sink_pt->codec_opts.len)
-				sink_pt->codec_opts = call_str_cpy(&reverse_pt->codec_opts);
-		}
-		is_transcoding = true;
-		if (!use_audio_player)
-			__make_transcoder(handler, sink_pt, output_transcoders,
-					sink_dtmf_pt ? sink_dtmf_pt->payload_type : -1,
-					pcm_dtmf_detect, sink_cn_pt ? sink_cn_pt->payload_type : -1);
-		else
-			__make_audio_player_decoder(handler, sink_pt, pcm_dtmf_detect);
-		// for DTMF delay: we pretend that there is no output DTMF payload type (sink_dtmf_pt == NULL)
-		// so that DTMF is converted to audio (so it can be replaced with silence). we still want
-		// to output DTMF event packets when we can though, so we need to remember the DTMF payload
-		// type here.
-		handler->real_dtmf_payload_type = real_sink_dtmf_pt ? real_sink_dtmf_pt->payload_type : -1;
-		__check_dtmf_injector(source, sink, handler, output_transcoders);
-
-next:
 		l = l->next;
 		// in an answer, the offerer may still send DTMF with the payload type
 		// from its offer: handle those after the answered codecs
@@ -1889,31 +1915,31 @@ next:
 			offered = true;
 			l = source->offered_codecs.codec_prefs.head;
 		}
-		while (offered && l && !__offered_dtmf_pt(source, l->data, supplemental_srcs))
+		while (offered && l && !__offered_dtmf_pt(source, l->data, c.supplemental_srcs))
 			l = l->next;
 	}
 
-	if (!use_audio_player) {
+	if (!c.use_audio_player) {
 		MEDIA_CLEAR(sink, AUDIO_PLAYER);
 		audio_player_stop(sink);
 	}
 
-	if (is_transcoding) {
+	if (c.is_transcoding) {
 		if (a.reset_transcoding && ms)
 			ms->attrs.transcoding = true;
 
-		if (!use_audio_player || !pref_dest_codec || sink->type_id != MT_AUDIO) {
+		if (!c.use_audio_player || !c.pref_dest_codec || sink->type_id != MT_AUDIO) {
 			// we have to translate RTCP packets
 			source->rtcp_handler = rtcp_transcode_handler;
 
 			// at least some payload types will be transcoded, which will result in SSRC
 			// change. for payload types which we don't actually transcode, we still
 			// must substitute the SSRC
-			while (passthrough_handlers) {
-				struct codec_handler *handler = passthrough_handlers->data;
+			while (c.passthrough_handlers) {
+				struct codec_handler *handler = c.passthrough_handlers->data;
 				__convert_passthrough_ssrc(handler);
-				passthrough_handlers = g_slist_delete_link(passthrough_handlers,
-						passthrough_handlers);
+				c.passthrough_handlers = g_slist_delete_link(c.passthrough_handlers,
+						c.passthrough_handlers);
 			}
 		}
 		else {
@@ -1921,22 +1947,22 @@ next:
 			MEDIA_CLEAR(source, RTCP_GEN);
 
 			// change all passthrough handlers also to transcoders
-			while (passthrough_handlers) {
-				struct codec_handler *handler = passthrough_handlers->data;
-				if (!__make_audio_player_decoder(handler, pref_dest_codec, false))
+			while (c.passthrough_handlers) {
+				struct codec_handler *handler = c.passthrough_handlers->data;
+				if (!__make_audio_player_decoder(handler, c.pref_dest_codec, false))
 					__convert_passthrough_ssrc(handler);
-				passthrough_handlers = g_slist_delete_link(passthrough_handlers,
-						passthrough_handlers);
+				c.passthrough_handlers = g_slist_delete_link(c.passthrough_handlers,
+						c.passthrough_handlers);
 
 			}
 
-			audio_player_setup(sink, pref_dest_codec, rtpe_config.audio_buffer_length,
+			audio_player_setup(sink, c.pref_dest_codec, rtpe_config.audio_buffer_length,
 					rtpe_config.audio_buffer_delay,
 					a.flags ? a.flags->codec_set : str_case_value_ht_null());
 		}
 	}
 
-	g_slist_free(passthrough_handlers);
+	g_slist_free(c.passthrough_handlers);
 
 	if (MEDIA_ISSET(source, RTCP_GEN)) {
 		source->rtcp_handler = rtcp_sink_handler;
@@ -1946,6 +1972,9 @@ next:
 		sink->rtcp_handler = rtcp_sink_handler;
 		__codec_rtcp_timer(sink);
 	}
+
+	t_hash_table_destroy(c.supplemental_srcs);
+	g_hash_table_destroy(c.output_transcoders);
 }
 
 
