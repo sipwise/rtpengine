@@ -1903,20 +1903,14 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 		ML_SET(c.sink_ml, FORCE_TRANSCODING);
 	}
 
-	bool offered = false;
-
-	for (__auto_type l = source->codecs.codec_prefs.head; l; ) {
+	for (__auto_type l = source->codecs.codec_prefs.head; l; l = l->next)
 		codec_handler_update(&c, l->data);
 
-		l = l->next;
-		// in an answer, the offerer may still send DTMF with the payload type
-		// from its offer: handle those after the answered codecs
-		if (!l && a.offered_dtmf && !offered) {
-			offered = true;
-			l = source->offered_codecs.codec_prefs.head;
+	if (a.offered_dtmf) {
+		for (__auto_type l = source->offered_codecs.codec_prefs.head; l; l = l->next) {
+			if (__offered_dtmf_pt(source, l->data, c.supplemental_srcs))
+				codec_handler_update(&c, l->data);
 		}
-		while (offered && l && !__offered_dtmf_pt(source, l->data, c.supplemental_srcs))
-			l = l->next;
 	}
 
 	if (!c.use_audio_player) {
