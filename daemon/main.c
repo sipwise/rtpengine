@@ -804,9 +804,10 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "nftables-status",0, 0, G_OPTION_ARG_NONE,	&nftables_status,		"Check nftables rules, print result and exit", NULL },
 #endif
 #ifdef HAVE_TC_OFFLOAD
-		{ "tc-offload",	0, 0, G_OPTION_ARG_NONE,	&rtpe_config.tc_offload,	"Enable eBPF TC plaintext UDP offload", NULL },
-		{ "tc-offload-interfaces", 0, 0, G_OPTION_ARG_STRING, &rtpe_config.tc_offload_interfaces,
-										"Comma-separated interfaces for TC attach", "IFACES" },
+		{ "tc-offload-interfaces", 0, 0, G_OPTION_ARG_STRING_ARRAY, &rtpe_config.tc_offload_interfaces,
+										"Network interface to attach eBPF TC offload to", "IFACE" },
+		{ "tc-offload-object", 0, 0, G_OPTION_ARG_FILENAME, &rtpe_config.tc_offload_object,
+										"eBPF object file for TC offload", "FILE" },
 #endif
 		{ "interface",	'i', 0, G_OPTION_ARG_STRING_ARRAY,&if_a,	"Local interface for RTP",	"[NAME/]IP[!IP]"},
 		{ "interfaces-config",0,0, G_OPTION_ARG_STRING, &interfaces_config,	"Config section prefix for interfaces",			"STR"},
@@ -1066,17 +1067,6 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 				{ 0 },
 			});
 
-#ifdef HAVE_TC_OFFLOAD
-	{
-		const char *env = getenv("RTPENGINE_TC_OFFLOAD");
-		if (env && env[0] && env[0] != '0' && strcasecmp(env, "false") && strcasecmp(env, "no"))
-			rtpe_config.tc_offload = true;
-		env = getenv("RTPENGINE_TC_OFFLOAD_INTERFACES");
-		if (env && env[0] && !rtpe_config.tc_offload_interfaces)
-			rtpe_config.tc_offload_interfaces = g_strdup(env);
-	}
-#endif
-
 	// default values, if not configured
 	if (rtpe_config.rec_method == NULL)
 		rtpe_config.rec_method = g_strdup("pcap");
@@ -1086,6 +1076,11 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 
 	if (rtpe_config.dtls_ciphers == NULL)
 		rtpe_config.dtls_ciphers = g_strdup("DEFAULT:!NULL:!aNULL:!SHA256:!SHA384:!aECDH:!AESGCM+AES256:!aPSK");
+
+#ifdef HAVE_TC_OFFLOAD
+	if (rtpe_config.tc_offload_object == NULL)
+		rtpe_config.tc_offload_object = g_strdup("/usr/libexec/rtpengine/rtpengine_tc.bpf.o");
+#endif
 
 #ifndef WITHOUT_NFTABLES
 	if (rtpe_config.nftables_chain == NULL)
@@ -1931,10 +1926,8 @@ static void init_everything(charp_ht templates) {
 	ice_init();
 	crypto_init_main();
 	kernel_setup();
-	if (!tc_offload_init()) {
-		if (rtpe_config.tc_offload)
-			die("TC offload was requested but failed to initialize");
-	}
+	if (!tc_offload_init())
+		die("TC offload was requested but failed to initialize");
 	interfaces_init(&rtpe_config.interfaces);
 	iptables_init();
 	control_ng_init();

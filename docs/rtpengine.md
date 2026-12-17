@@ -157,25 +157,29 @@ at the command line. See the __\-\-config-file__ option below for details.
     In this case, startup of the daemon will fail with an error if this option
     is given.
 
-- __\-\-tc-offload__
+- __\-\-tc-offload-interfaces=__*IFACE*
 
-    Enable eBPF/TC plaintext UDP forwarding when the nftables kernel module
-    path is unavailable (`table` &lt; 0, or the module/table failed to open).
-    IPv4 only; IPv6 flows stay in userspace. SRTP, ICE, DTLS, and other
-    non-passthrough streams also stay in userspace. Also enabled when the
-    environment variable __RTPENGINE_TC_OFFLOAD__ is set to a non-empty value
-    other than `0`/`false`/`no`. Requires a Linux build with libbpf
-    (`with_tc_offload=yes`), Linux 5.10+ (`bpf_redirect_neigh`), the BPF
-    object at `/usr/libexec/rtpengine/rtpengine_tc.bpf.o` (override with
-    __RTPENGINE_TC_OFFLOAD_OBJ__, for example a path under the build tree when
-    running uninstalled), and __\-\-tc-offload-interfaces__. Startup fails if
-    offload was requested but could not be initialized.
+    Enable eBPF/TC plaintext UDP forwarding on the given network interface
+    (for example `eth0` or `ens4`) by attaching a TC ingress classifier to it.
+    This option can be given multiple times to attach to multiple interfaces.
+    In the config file, the option can be given only once, with multiple
+    interfaces separated by semicolons. Offload is disabled if no interfaces
+    are given.
 
-- __\-\-tc-offload-interfaces=__*IFACES*
+    Offload is only used when the nftables kernel module path is unavailable
+    (`table` &lt; 0, or the module/table failed to open). IPv4 only; IPv6 flows
+    stay in userspace. SRTP, ICE, DTLS, and other non-passthrough streams also
+    stay in userspace. Requires a Linux build with libbpf, Linux 5.10+
+    (`bpf_redirect_neigh`), and the capabilities `CAP_BPF` and `CAP_NET_ADMIN`.
+    On kernels before 5.11, BPF maps are charged against `RLIMIT_MEMLOCK`,
+    which may need to be raised. Startup fails if offload was requested but
+    could not be initialized.
 
-    Comma-separated list of network interfaces to attach the TC classifier to
-    (for example `eth0` or `ens4`). Required when __\-\-tc-offload__ is enabled.
-    Also read from __RTPENGINE_TC_OFFLOAD_INTERFACES__ if unset.
+- __\-\-tc-offload-object=__*FILE*
+
+    Path to the eBPF object file used for TC offload. Defaults to
+    `/usr/libexec/rtpengine/rtpengine_tc.bpf.o`. Useful to point to the object
+    in the build tree when running uninstalled.
 
 - __\-\-templates=__*STR*
 

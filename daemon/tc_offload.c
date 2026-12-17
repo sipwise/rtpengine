@@ -129,44 +129,27 @@ static void detach_all(void) {
 	g_array_set_size(attached_ifs, 0);
 }
 
-static const char *default_obj_path(void) {
-	const char *env = getenv("RTPENGINE_TC_OFFLOAD_OBJ");
-	if (env && env[0])
-		return env;
-	return "/usr/libexec/rtpengine/rtpengine_tc.bpf.o";
-}
-
 bool tc_offload_init(void) {
-	if (!rtpe_config.tc_offload)
+	if (!rtpe_config.tc_offload_interfaces || !rtpe_config.tc_offload_interfaces[0])
 		return true;
 
-	if (!tc_bpf_open(default_obj_path()))
+	if (!tc_bpf_open(rtpe_config.tc_offload_object))
 		return false;
 
 	attached_ifs = g_array_new(false, false, sizeof(int));
 	ifindex_cache = g_hash_table_new(g_direct_hash, g_direct_equal);
 	synced = g_hash_table_new_full(g_int64_hash, g_int64_equal, g_free, g_free);
 
-	if (!rtpe_config.tc_offload_interfaces || !rtpe_config.tc_offload_interfaces[0]) {
-		ilog(LOG_ERR, "TC offload: --tc-offload-interfaces / "
-				"RTPENGINE_TC_OFFLOAD_INTERFACES is required");
-		tc_offload_shutdown();
-		return false;
-	}
-
-	char **ifaces = g_strsplit_set(rtpe_config.tc_offload_interfaces, ", \t", -1);
 	guint attached = 0;
-	for (char **i = ifaces; i && *i; i++) {
+	for (char **i = rtpe_config.tc_offload_interfaces; *i; i++) {
 		if (!**i)
 			continue;
 		if (attach_iface(*i)) {
-			g_strfreev(ifaces);
 			tc_offload_shutdown();
 			return false;
 		}
 		attached++;
 	}
-	g_strfreev(ifaces);
 
 	if (!attached) {
 		ilog(LOG_ERR, "TC offload: no interfaces attached");
@@ -379,10 +362,6 @@ void tc_offload_sync_stats(struct packet_stream *stream) {
 		return;
 	re_to_tc_addr(&key.local, &local);
 	sync_flow_stats(stream, sfd, &key, false);
-}
-
-bool tc_offload_wanted(void) {
-	return rtpe_config.tc_offload;
 }
 
 bool tc_offload_is_active(void) {

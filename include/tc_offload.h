@@ -7,7 +7,6 @@ struct packet_stream;
 
 #if defined(HAVE_TC_OFFLOAD) && defined(__linux__)
 
-bool tc_offload_wanted(void);
 bool tc_offload_is_active(void);
 bool tc_offload_init(void);
 void tc_offload_shutdown(void);
@@ -19,7 +18,6 @@ void tc_offload_sync_stats(struct packet_stream *stream);
 
 #include "compat.h"
 
-INLINE bool tc_offload_wanted(void) { return false; }
 INLINE bool tc_offload_is_active(void) { return false; }
 INLINE bool tc_offload_init(void) { return true; }
 INLINE void tc_offload_shutdown(void) { }

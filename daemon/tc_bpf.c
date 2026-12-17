@@ -23,7 +23,7 @@ static int flows_fd = -1;
 static int libbpf_print(enum libbpf_print_level level, const char *fmt, va_list ap) {
 	if (level >= LIBBPF_DEBUG)
 		return 0;
-	__vpilog(LOG_DEBUG, "libbpf: ", fmt, ap);
+	__vpilog(LOG_DEBUG, NULL, fmt, ap);
 	return 0;
 }
 
