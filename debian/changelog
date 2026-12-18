@@ -1,3 +1,20 @@
+ngcp-rtpengine (26.3.1.8+0~mr26.3.1.8) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [1cd3ec1] MT#55283 fix jitter buffer locking
+  * [b1f0238] MT#55283 simplify MKI handling
+  * [e294ffa] MT#55283 MKI tests
+  * [001395b] MT#55283 introduce endpoint deny table
+  * [f2a6935] MT#55283 test for Ibf415e69
+
+  [ Donat Zenichev ]
+  * [fb6b2c4] MT#66903 call: don't leak sockets when disabling streams
+
+  [ Kéryl Thiry ]
+  * [d8ec820] MT#66131 reset heuristic learning on every signalling event
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 18 Dec 2026 14:44:48 +0100
+
 ngcp-rtpengine (26.3.1.7+0~mr26.3.1.7) unstable; urgency=medium
 
   [ Donat Zenichev ]
