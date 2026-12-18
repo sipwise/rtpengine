@@ -1,3 +1,25 @@
+ngcp-rtpengine (13.5.1.35+0~mr13.5.1.35) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [bbf1bf9] MT#55283 add missing lock
+  * [b15ed50] MT#55283 add locking to streambuf_stream
+  * [bf77d55] MT#55283 protect NG callbacks from closed sockets
+  * [050c2da] MT#55283 additional streambuf locking
+  * [9de58d0] MT#55283 missing lock in notify_tcp_client
+  * [b1b10ad] MT#55283 fix double lock
+  * [eb6374a] MT#55283 fix incorrect listener cleanups
+  * [f88bcc7] MT#55283 streamline/fix NG listener init & shutdwn
+  * [dab66c4] MT#55283 fix jitter buffer locking
+  * [8ec1e0d] MT#55283 simplify MKI handling
+  * [0663db5] MT#55283 MKI tests
+  * [1db9884] MT#55283 introduce endpoint deny table
+  * [0609b59] MT#55283 test for Ibf415e69
+
+  [ Kéryl Thiry ]
+  * [b9aeff0] MT#66131 reset heuristic learning on every signalling event
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 18 Dec 2026 14:44:31 +0100
+
 ngcp-rtpengine (13.5.1.34+0~mr13.5.1.34) unstable; urgency=medium
 
   [ Richard Fuchs ]
