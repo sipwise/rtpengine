@@ -1,3 +1,19 @@
+ngcp-rtpengine (12.5.1.58+0~mr12.5.1.58) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [02958e1] MT#55283 protect against pointer wrap/overflow
+  * [9d62e51] MT#55283 add missing lock
+  * [5977035] MT#55283 add locking to streambuf_stream
+  * [0c59c5a] MT#55283 protect NG callbacks from closed sockets
+  * [5f0ddb0] MT#55283 additional streambuf locking
+  * [f2b2ecb] MT#55283 missing lock in notify_tcp_client
+  * [68cb905] MT#55283 fix double lock
+
+  [ Kéryl Thiry ]
+  * [4bfb80c] MT#66131 reset heuristic learning on every signalling event
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 18 Dec 2026 15:01:43 +0100
+
 ngcp-rtpengine (12.5.1.57+0~mr12.5.1.57) unstable; urgency=medium
 
   [ Richard Fuchs ]
