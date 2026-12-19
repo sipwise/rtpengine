@@ -915,7 +915,8 @@ Optionally included keys are:
 	proxy will expect to receive this protocol on the allocated ports, and will talk this protocol when
 	sending packets out. Translation between different transport protocols will happen as necessary.
 
-	Valid values are: `RTP/AVP`, `RTP/AVPF`, `RTP/SAVP`, `RTP/SAVPF`.
+	Valid values are: `RTP/AVP`, `RTP/AVPF`, `RTP/SAVP`, `RTP/SAVPF`, `UDP/TLS/RTP/SAVP`,
+	`UDP/TLS/RTP/SAVPF`.
 
 	Additionally the string `accept` can be given in `answer` messages to allow a special case: By
 	default (when no `transport-protocol` override is given) in answer messages, *rtpengine* will
