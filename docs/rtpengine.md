@@ -1241,8 +1241,8 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
 
     With this option set, refuse to process SDP bodies that could not be cleanly
     parsed, instead of skipping over the parsing error and processing the SDP
-    anyway. Currently this only affects the processing of SDP bodies that end in a
-    blank line.
+    anyway. Currently this only affects the processing of SDP bodies that contain
+    blank lines.
 
 - __\-\-listen-http=__\[*IP*\|*HOSTNAME*:\]*PORT*
 - __\-\-listen-https=__\[*IP*\|*HOSTNAME*:\]*PORT*

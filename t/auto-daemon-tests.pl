@@ -30794,7 +30794,12 @@ like($resp->{sdp}, qr/\r\na=foobar\r\na=sendrecv\r\na=rtcp:\d+\r\n$/s, 'SDP matc
 new_call;
 
 $resp = rtpe_req('offer', 'blank line in SDP', { 'from-tag' => ft(), SDP => "v=0\r\no=- 1545997027 1 IN IP4 198.51.101.40\r\ns=tester\r\nt=0 0\r\nm=audio 3000 RTP/AVP 0 8\r\nc=IN IP4 198.51.100.1\r\na=foobar\r\n\r\na=quux\r\n" } );
-like($resp->{sdp}, qr/\r\na=foobar\r\na=sendrecv\r\na=rtcp:\d+\r\n$/s, 'SDP matches');
+like($resp->{sdp}, qr/\r\na=foobar\r\na=quux\r\na=sendrecv\r\na=rtcp:\d+\r\n$/s, 'SDP matches');
+
+new_call;
+
+$resp = rtpe_req('offer', 'blank line before rtpmap', { 'from-tag' => ft(), SDP => "v=0\r\no=- 1545997027 1 IN IP4 198.51.101.40\r\ns=tester\r\nt=0 0\r\nm=audio 3000 RTP/AVP 8 101\r\nc=IN IP4 198.51.100.1\r\na=rtpmap:8 PCMA/8000\r\n\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-11,16\r\n" } );
+like($resp->{sdp}, qr/\r\na=rtpmap:8 PCMA\/8000\r\na=rtpmap:101 telephone-event\/8000\r\na=fmtp:101 0-11,16\r\na=sendrecv\r\na=rtcp:\d+\r\n$/s, 'SDP matches');
 
 
 new_call;

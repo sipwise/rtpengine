@@ -1346,8 +1346,8 @@ bool sdp_parse(str *body, sdp_sessions_q *sessions, const sdp_ng_flags *flags) {
 	while (b.len >= 2) {
 		if (!rtpe_config.reject_invalid_sdp) {
 			if (b.s[0] == '\n' || b.s[0] == '\r') {
-				body->len = b.s - body->s;
-				break;
+				str_shift(&b, 1);
+				continue;
 			}
 		}
 
