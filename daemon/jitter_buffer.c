@@ -388,11 +388,12 @@ int buffer_packet(struct media_packet *mp, const str *s) {
 	rwlock_lock_r(&call->master_lock);
 
 	mp->stream = mp->sfd->stream;
-	mp->media = mp->stream->media;
 
 	struct jitter_buffer *jb = mp->stream ? mp->stream->jb : NULL;
 	if (!jb || jb->disabled || !PS_ISSET(mp->sfd->stream, RTP))
 		goto end;
+
+	mp->media = mp->stream->media;
 
 	if(jb->initial_pkts < INITIAL_PACKETS) { //Ignore initial Payload Type 126 if any
 		jb->initial_pkts++;
