@@ -71,7 +71,7 @@ test suite.
 	- *zlib*
 	- *OpenSSL*
 	- *PCRE* library
-	- *hiredis* library
+	- *hiredis* library, or alternatively *libvalkey* (required for `--valkey-cluster`)
 	- *gperf*
 	- *libcurl* version 3.x or 4.x
 	- *libevent* version 2.x
