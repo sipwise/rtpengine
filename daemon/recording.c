@@ -370,12 +370,12 @@ void recording_start_daemon(call_t *call) {
 	ilog(LOG_NOTICE, "Turning on call recording.");
 
 	call->recording = g_new0(struct recording, 1);
-	g_autoptr(char) escaped_callid = g_uri_escape_string(call->callid.s, NULL, 0);
+	g_autofree char *escaped_callid = g_uri_escape_string(call->callid.s, NULL, 0);
 	if (!call->recording_meta_prefix.len) {
 		const int rand_bytes = 8;
 		char rand_str[rand_bytes * 2 + 1];
 		rand_hex_str(rand_str, rand_bytes);
-		g_autoptr(char) meta_prefix = g_strdup_printf("%s-%s", escaped_callid, rand_str);
+		g_autofree char *meta_prefix = g_strdup_printf("%s-%s", escaped_callid, rand_str);
 		call->recording_meta_prefix = memory_arena_str_cpy_lw(STR_PTR(meta_prefix));
 		call->recording_random_tag = memory_arena_str_cpy_lw(&STR_CONST(rand_str));
 	}
@@ -903,8 +903,8 @@ static int vappend_meta_chunk_iov(struct recording *recording, struct iovec *in_
 	if (fd == -1)
 		return -1;
 
-	g_autoptr(char)label = g_strdup_vprintf(label_fmt, ap);
-	g_autoptr(char)infix = g_strdup_printf("\n%u:\n", str_len);
+	g_autofree char *label = g_strdup_vprintf(label_fmt, ap);
+	g_autofree char *infix = g_strdup_printf("\n%u:\n", str_len);
 
 	if (!label || !infix) {
 		close(fd);
@@ -1027,7 +1027,7 @@ static void finish_proc(call_t *call, bool discard) {
 
 	/* rename / unlink / free */
 	const char *unlink_fn = recording->proc.meta_filepath;
-	g_autoptr(char) discard_fn = NULL;
+	g_autofree char *discard_fn = NULL;
 	if (discard) {
 		discard_fn = g_strdup_printf("%s.DISCARD", recording->proc.meta_filepath);
 		int ret = rename(recording->proc.meta_filepath, discard_fn);
@@ -1089,13 +1089,13 @@ static void setup_stream_proc(struct packet_stream *stream) {
 	}
 
 	/* id */
-	g_autoptr(char)buf_id = g_strdup_printf("TAG %u MEDIA %u COMPONENT %u FLAGS %" PRIu64 " MEDIA-SDP-ID %i MEDIA-REC-SLOT %i MEDIA-REC-SLOTS %i",
+	g_autofree char *buf_id = g_strdup_printf("TAG %u MEDIA %u COMPONENT %u FLAGS %" PRIu64 " MEDIA-SDP-ID %i MEDIA-REC-SLOT %i MEDIA-REC-SLOTS %i",
 						ml->unique_id, media->unique_id, stream->component,
 						atomic64_get_na(&stream->ps_flags), media->media_sdp_id, media_rec_slot, media_rec_slots);
 	append_meta_chunk_s(recording, buf_id, "STREAM %u details", stream->unique_id);
 
 	/* the rest of things */
-	g_autoptr(char)buf_other = g_strdup_printf("tag-%u-media-%u-component-%u-%s-id-%u",
+	g_autofree char *buf_other = g_strdup_printf("tag-%u-media-%u-component-%u-%s-id-%u",
 						ml->unique_id, media->index, stream->component,
 						(PS_ISSET(stream, RTCP) && !PS_ISSET(stream, RTP)) ? "RTCP" : "RTP",
 						stream->unique_id);

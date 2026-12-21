@@ -129,7 +129,7 @@ static void log_both(int facility_priority, const char *format, ...) {
 
 
 void __vpilog(int prio, const char *prefix, const char *fmt, va_list ap) {
-	g_autoptr(char) msg = NULL;
+	g_autofree char *msg = NULL;
 	char *piece;
 	const char *infix = "";
 	int len, xprio;

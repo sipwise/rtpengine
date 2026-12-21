@@ -725,54 +725,54 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 	g_autoptr(char_p) listenngs = NULL;
 	g_autoptr(char_p) listenngtcps = NULL;
 	g_autoptr(char_p) listencli = NULL;
-	g_autoptr(char) graphitep = NULL;
-	g_autoptr(char) graphite_prefix_s = NULL;
-	g_autoptr(char) redisps = NULL;
-	g_autoptr(char) redisps_write = NULL;
-	g_autoptr(char) redisps_subscribe = NULL;
-	g_autoptr(char) redis_sentinels = NULL;
-	g_autoptr(char) redis_sentinel_master = NULL;
+	g_autofree char *graphitep = NULL;
+	g_autofree char *graphite_prefix_s = NULL;
+	g_autofree char *redisps = NULL;
+	g_autofree char *redisps_write = NULL;
+	g_autofree char *redisps_subscribe = NULL;
+	g_autofree char *redis_sentinels = NULL;
+	g_autofree char *redis_sentinel_master = NULL;
 	int redis_sentinel_interval = -1;
 	int redis_resync_delete_window = -1;
 	int redis_resync_delete_max = -1;
-	g_autoptr(char) log_facility_cdr_s = NULL;
-	g_autoptr(char) log_facility_rtcp_s = NULL;
-	g_autoptr(char) log_facility_dtmf_s = NULL;
-	g_autoptr(char) log_format = NULL;
+	g_autofree char *log_facility_cdr_s = NULL;
+	g_autofree char *log_facility_rtcp_s = NULL;
+	g_autofree char *log_facility_dtmf_s = NULL;
+	g_autofree char *log_format = NULL;
 	bool sip_source = false;
-	g_autoptr(char) homerp = NULL;
-	g_autoptr(char) homerproto = NULL;
+	g_autofree char *homerp = NULL;
+	g_autofree char *homerproto = NULL;
 	char *endptr;
 	bool codecs = false;
 	double max_load = 0;
 	double max_cpu = 0;
-	g_autoptr(char) dtmf_udp_ep = NULL;
-	g_autoptr(char) endpoint_learning = NULL;
-	g_autoptr(char) dtls_sig = NULL;
+	g_autofree char *dtmf_udp_ep = NULL;
+	g_autofree char *endpoint_learning = NULL;
+	g_autofree char *dtls_sig = NULL;
 	double silence_detect = 0;
 	g_autoptr(char_p) cn_payload = NULL;
 	g_autoptr(char_p) dtx_cn_params = NULL;
 	bool debug_srtp = false;
-	g_autoptr(char) amr_dtx = NULL;
-	g_autoptr(char) evs_dtx = NULL;
+	g_autofree char *amr_dtx = NULL;
+	g_autofree char *evs_dtx = NULL;
 #ifdef HAVE_MQTT
-	g_autoptr(char) mqtt_publish_scope = NULL;
+	g_autofree char *mqtt_publish_scope = NULL;
 #endif
 	g_autoptr(char_p) mos_options = NULL;
-	g_autoptr(char) dcc = NULL;
-	g_autoptr(char) use_audio_player = NULL;
-	g_autoptr(char) control_pmtu = NULL;
+	g_autofree char *dcc = NULL;
+	g_autofree char *use_audio_player = NULL;
+	g_autofree char *control_pmtu = NULL;
 #ifndef WITHOUT_NFTABLES
 	bool nftables_start = false;
 	bool nftables_stop = false;
 	bool nftables_status = false;
-	g_autoptr(char) nftables_family = NULL;
+	g_autofree char *nftables_family = NULL;
 #endif
-	g_autoptr(char) redis_format = NULL;
-	g_autoptr(char) templates_section = NULL;
-	g_autoptr(char) interfaces_config = NULL;
-	g_autoptr(char) transcode_config = NULL;
-	g_autoptr(char) ssrc_reporting = NULL;
+	g_autofree char *redis_format = NULL;
+	g_autofree char *templates_section = NULL;
+	g_autofree char *interfaces_config = NULL;
+	g_autofree char *transcode_config = NULL;
+	g_autofree char *ssrc_reporting = NULL;
 	int silent_timeout = 0;
 	int timeout = 0;
 	int final_timeout = 0;
@@ -1108,7 +1108,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 			die("Cannot do nftables setup without configured kernel table number");
 		if (nftables_actions > 1)
 			die("Cannot do more than one of --nftables-start, --nftables-stop or --nftables-status");
-		g_autoptr(char) err = NULL;
+		g_autofree char *err = NULL;
 		if (nftables_status) {
 			int xv = nftables_check(rtpe_config.nftables_chain, rtpe_config.nftables_base_chain,
 					(nftables_args) {
@@ -1818,7 +1818,7 @@ static void clib_loop(void) {
 #endif
 
 static void kernel_setup(void) {
-	g_autoptr(char) err = NULL;
+	g_autofree char *err = NULL;
 
 	if (rtpe_config.kernel_table < 0)
 		goto fallback;

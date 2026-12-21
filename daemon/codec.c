@@ -5571,7 +5571,7 @@ void codec_tracker_update(struct codec_store *cs, struct codec_store *orig_cs, b
 			if (!is_codec_touched_rate(sct, clockrate))
 				continue;
 
-			g_autoptr(char) pt_s
+			g_autofree char *pt_s
 				= g_strdup_printf(STR_FORMAT "/%u", STR_FMT(supp_codec), clockrate);
 			str pt_str = STR(pt_s);
 

@@ -146,7 +146,7 @@ err:
 // lock is held
 // returns g_strdup'd token
 static char *oauth_request(oauth_context_t *ctx, const char *jwt, time_t now, char **errp) {
-	g_autoptr(char) req = g_strdup_printf("{'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', "
+	g_autofree char *req = g_strdup_printf("{'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', "
 			"'assertion': '%s'}", jwt);
 	size_t req_len = strlen(req);
 
@@ -270,7 +270,7 @@ static char *oauth_get_token(oauth_context_t *ctx, char **errp) {
 
 
 void oauth_add_auth(struct curl_slist **headers, oauth_context_t *ctx, char **errp) {
-	g_autoptr(char) jwt = oauth_get_token(ctx, errp);
+	g_autofree char *jwt = oauth_get_token(ctx, errp);
 	if (!jwt)
 		return;
 

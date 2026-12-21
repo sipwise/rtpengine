@@ -734,7 +734,7 @@ static char *start_dump_stream(struct stream *s, const char *suffix) {
 		s->fmtctx = avformat_alloc_context();
 		if (!s->fmtctx)
 			goto out;
-		g_autoptr(char) fn
+		g_autofree char *fn
 			= g_strdup_printf("stream-dump-%llu%s.mkv",
 					(long long unsigned) time(NULL),
 					suffix ?: "");
@@ -1088,7 +1088,7 @@ static bool thread_collect(pid_t pid, struct stats *outp, struct stats_sample *s
 	if (!pid)
 		return false;
 
-	g_autoptr(char) fn
+	g_autofree char *fn
 		= g_strdup_printf("/proc/%i/task/%i/stat", (int) pid, (int) pid);
 	g_autoptr(FILE) fp = fopen(fn, "r");
 	if (!fp)
@@ -1329,7 +1329,7 @@ static int pid_compare(const void *a, const void *b) {
 static int other_threads_collect(const bool do_output, int starty, int maxy, int maxx,
 		struct stats *totals)
 {
-	g_autoptr(char) dn = g_strdup_printf("/proc/%u/task", getpid());
+	g_autofree char *dn = g_strdup_printf("/proc/%u/task", getpid());
 	g_autoptr(DIR) dp = opendir(dn);
 	if (!dp)
 		return starty;
@@ -1546,7 +1546,7 @@ static char *fixture_path_file(const char *base_fn) {
 
 static void fixture_read_avio(GPtrArray *fixture, struct testparams *prm) {
 	AVFormatContext *fctx = NULL;
-	g_autoptr(char) fn = fixture_path_file(prm->file);
+	g_autofree char *fn = fixture_path_file(prm->file);
 	int ret = avformat_open_input(&fctx, fn, NULL, NULL);
 	if (ret < 0)
 		die("Failed to open input fixture");
@@ -1575,7 +1575,7 @@ static void fixture_read_avio(GPtrArray *fixture, struct testparams *prm) {
 
 
 static void fixture_read_raw(GPtrArray *fixture, struct testparams *prm) {
-	g_autoptr(char) fn = fixture_path_file(prm->file);
+	g_autofree char *fn = fixture_path_file(prm->file);
 	FILE *fp = fopen(fn, "r");
 	if (!fp)
 		die("Failed to open input fixture");
@@ -1797,7 +1797,7 @@ static void *cpu_freq_monitor(struct thread_freq_stats *freq_stats) {
 				if (strncmp(ent->d_name, "policy", 6) != 0)
 					continue; // skip
 
-				g_autoptr(char) fn
+				g_autofree char *fn
 					= g_strdup_printf("/sys/devices/system/cpu/cpufreq/%s/scaling_cur_freq",
 							ent->d_name);
 				g_autoptr(FILE) fp  = fopen(fn, "r");

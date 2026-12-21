@@ -436,7 +436,7 @@ static void json_dict_add_string(JsonNode *n, const char *k, const char *v) {
 	json_object_set_string_member(json_node_get_object(n), k, v);
 }
 static void json_dict_add_str(JsonNode *n, const char *k, const str *v) {
-	g_autoptr(char) s = g_malloc(v->len + 1);
+	g_autofree char *s = g_malloc(v->len + 1);
 	memcpy(s, v->s, v->len);
 	s[v->len] = 0;
 	json_object_set_string_member(json_node_get_object(n), k, s);
@@ -480,7 +480,7 @@ static parser_arg json_dict_add_dict(JsonNode *n, const char *e) {
 	return (parser_arg) on;
 }
 static void json_list_add_str(JsonNode *n, const str *v) {
-	g_autoptr(char) s = g_malloc(v->len + 1);
+	g_autofree char *s = g_malloc(v->len + 1);
 	memcpy(s, v->s, v->len);
 	s[v->len] = 0;
 	json_array_add_string_element(json_node_get_array(n), s);

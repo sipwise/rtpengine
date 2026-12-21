@@ -123,7 +123,7 @@ static struct call_monologue *janus_call_get_monologue(call_t *c, const str *cal
 static struct call_monologue *janus_get_monologue(uint64_t handle_id, call_t *call, const str *callid,
 		struct call_monologue *(*fn)(call_t *, const str *, const str *))
 {
-	g_autoptr(char) handle_buf = NULL;
+	g_autofree char *handle_buf = NULL;
 	handle_buf = g_strdup_printf("%" PRIu64, handle_id);
 	str handle_str = STR(handle_buf);
 
@@ -1601,7 +1601,7 @@ static const char *janus_trickle(JsonReader *reader, struct janus_session *sessi
 
 	// fetch call
 
-	g_autoptr(char) call_id = NULL;
+	g_autofree char *call_id = NULL;
 	g_autoptr(call_t) call = NULL;
 	{
 		LOCK(&janus_lock);
@@ -1661,7 +1661,7 @@ static const char *janus_trickle(JsonReader *reader, struct janus_session *sessi
 	// set required signalling flags
 	flags.fragment = 1;
 
-	g_autoptr(char) handle_buf = NULL;
+	g_autofree char *handle_buf = NULL;
 	handle_buf = g_strdup_printf("%" PRIu64, handle_id);
 	flags.from_tag = arena_strdup_str(&ngbuf->buffer, handle_buf);
 	flags.call_id = arena_strdup_str(&ngbuf->buffer, call_id);

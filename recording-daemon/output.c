@@ -173,7 +173,7 @@ static void output_append_str_from_ht(GString *f, metadata_ht ht, const str *s) 
 		ilog(LOG_WARN, "Key '{" STR_FORMAT "}' used in file name pattern present in metadata %u times, "
 				"only using first occurrence",
 				STR_FMT(s), q->length);
-	g_autoptr(char) esc = g_uri_escape_string(q->head->data->s, NULL, false);
+	g_autofree char *esc = g_uri_escape_string(q->head->data->s, NULL, false);
 	g_string_append(f, esc);
 }
 
@@ -183,7 +183,7 @@ static output_t *output_new(const char *path, const metafile_t *mf, const char *
 	// construct output file name
 	struct timeval now;
 	struct tm tm;
-	g_autoptr(char) escaped_callid = g_uri_escape_string(mf->call_id, NULL, false);
+	g_autofree char *escaped_callid = g_uri_escape_string(mf->call_id, NULL, false);
 	const char *ax = escaped_callid;
 
 	gettimeofday(&now, NULL);
@@ -575,7 +575,7 @@ void output_content_failure(content_t *c) {
 		prefix = buf;
 	}
 
-	g_autoptr(char) fn = g_strdup_printf("%s/backup-%s", output_dir, prefix);
+	g_autofree char *fn = g_strdup_printf("%s/backup-%s", output_dir, prefix);
 
 	if (g_file_test(fn, G_FILE_TEST_EXISTS)) {
 		char suffix[17];

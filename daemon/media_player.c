@@ -2040,7 +2040,7 @@ static bool media_player_add_cache_file_create(const char *s, size_t len, unsign
 	if (!rtpe_config.db_media_cache)
 		return false;
 
-	g_autoptr(char) fn = media_player_make_cache_entry_name(id);
+	g_autofree char *fn = media_player_make_cache_entry_name(id);
 	GError *err = NULL;
 	gboolean ok = g_file_set_contents(fn, s, len, &err);
 	if (!ok) {
@@ -2060,7 +2060,7 @@ static const char *media_player_get_db_id(str *out, unsigned long long id,
 		bool (*cache_fn)(const char *s, size_t len, unsigned long long id))
 {
 	const char *err;
-	g_autoptr(char) query = NULL;
+	g_autofree char *query = NULL;
 
 	err = "missing configuration";
 	if (!rtpe_config.mysql_host || !rtpe_config.mysql_query)
@@ -2138,7 +2138,7 @@ static mp_cached_code __media_player_add_db(struct media_player *mp,
 
 	// or maybe we have a cache file for it
 	if (rtpe_config.db_media_cache) {
-		g_autoptr(char) fn = media_player_make_cache_entry_name(opts->db_id);
+		g_autofree char *fn = media_player_make_cache_entry_name(opts->db_id);
 		gchar *buf = NULL;
 		gsize len = -1;
 		gboolean ret = g_file_get_contents(fn, &buf, &len, NULL);
@@ -2786,7 +2786,7 @@ GQueue media_player_list_caches(void) {
  */
 bool media_player_get_cache_times(unsigned long long id, int64_t *mtime, int64_t *atime) {
 #ifdef WITH_TRANSCODING
-	g_autoptr(char) fn = media_player_make_cache_entry_name(id);
+	g_autofree char *fn = media_player_make_cache_entry_name(id);
 	struct stat sb;
 	int fail = stat(fn, &sb);
 	if (fail)
@@ -2801,7 +2801,7 @@ bool media_player_get_cache_times(unsigned long long id, int64_t *mtime, int64_t
 
 bool media_player_evict_cache(unsigned long long id) {
 #ifdef WITH_TRANSCODING
-	g_autoptr(char) fn = media_player_make_cache_entry_name(id);
+	g_autofree char *fn = media_player_make_cache_entry_name(id);
 	int ret = unlink(fn);
 	if (ret == 0)
 		return true;
@@ -2877,7 +2877,7 @@ bool media_player_reload_cache(unsigned long long id) {
 
 #ifdef WITH_TRANSCODING
 	// "reload" implies that the file has to exist already
-	g_autoptr(char) fn = media_player_make_cache_entry_name(id);
+	g_autofree char *fn = media_player_make_cache_entry_name(id);
 	if (!g_file_test(fn, G_FILE_TEST_EXISTS))
 		return false;
 

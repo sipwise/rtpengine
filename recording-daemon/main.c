@@ -204,12 +204,12 @@ static mode_t chmod_parse(const char *s) {
 
 static void options(int *argc, char ***argv) {
 	g_autoptr(char_p) os_a = NULL;
-	g_autoptr(char) chmod_mode = NULL;
-	g_autoptr(char) chmod_dir_mode = NULL;
-	g_autoptr(char) user_uid = NULL;
-	g_autoptr(char) group_gid = NULL;
-	g_autoptr(char) mix_method_str = NULL;
-	g_autoptr(char) tcp_send_to = NULL;
+	g_autofree char *chmod_mode = NULL;
+	g_autofree char *chmod_dir_mode = NULL;
+	g_autofree char *user_uid = NULL;
+	g_autofree char *group_gid = NULL;
+	g_autofree char *mix_method_str = NULL;
+	g_autofree char *tcp_send_to = NULL;
 	gboolean notify_record = FALSE;
 	bool no_output_allowed = false;
 	gboolean notify_purge = false;

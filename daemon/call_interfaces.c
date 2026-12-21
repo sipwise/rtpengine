@@ -2004,7 +2004,7 @@ const char *call_play_media_ng(ng_command_ctx_t *ctx) {
 	if (err)
 		return err;
 
-	g_autoptr(char) b64dec = NULL;
+	g_autofree char *b64dec = NULL;
 
 	if (flags.blob64.len && !flags.blob.len) {
 		b64dec = g_malloc(flags.blob64.len * 3 / 4 + 3);

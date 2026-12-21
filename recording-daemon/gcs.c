@@ -70,7 +70,7 @@ static bool gcs_perform(notif_req_t *req) {
 	struct curl_slist *headers = NULL;
 
 	if (gcs_service_account && gcs_service_account[0]) {
-		g_autoptr(char) jwt_err = NULL;
+		g_autofree char *jwt_err = NULL;
 		oauth_add_auth(&headers, &auth_ctx, &jwt_err);
 		if (jwt_err) {
 			ilog(LOG_ERR, "Failed to obtain OAuth/JWT token: %s", jwt_err);
@@ -83,8 +83,8 @@ static bool gcs_perform(notif_req_t *req) {
 
 	g_autoptr(GString) response = g_string_new("");
 
-	g_autoptr(char) uri;
-	g_autoptr(char) access_uri = NULL;
+	g_autofree char *uri;
+	g_autofree char *access_uri = NULL;
 
 	if (gcs_key && gcs_key[0])
 		uri = g_strdup_printf("%s?name=%s&uploadType=media&key=%s",
@@ -181,7 +181,7 @@ bool gcs_init(void) {
 			.algorithm = "RS256",
 		};
 
-		g_autoptr(char) err = oauth_init(&auth_ctx);
+		g_autofree char *err = oauth_init(&auth_ctx);
 		if (err) {
 			ilog(LOG_ERR, "Failed to initialise OAuth/JWT context: %s", err);
 			return false;

@@ -1184,7 +1184,7 @@ bool __init_stream(struct packet_stream *ps) {
 	struct call_media *media = ps->media;
 	call_t *call = ps->call;
 	int dtls_active = -1;
-	g_autoptr(char) paramsbuf = NULL;
+	g_autofree char *paramsbuf = NULL;
 	struct dtls_connection *dtls_conn = NULL;
 
 	if (MEDIA_ISSET(media, DTLS)) {

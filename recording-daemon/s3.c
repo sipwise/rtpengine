@@ -66,7 +66,7 @@ static bool s3_perform(notif_req_t *req) {
 	http_add_header(&headers, "Content-length: %zu", req->content->s->len);
 	http_add_header(&headers, "Content-type: application/data");
 
-	g_autoptr(char) uri = NULL;
+	g_autofree char *uri = NULL;
 
 	if (s3_port)
 		uri = g_strdup_printf("https://%s:%d%s%s",

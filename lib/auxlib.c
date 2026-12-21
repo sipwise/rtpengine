@@ -208,8 +208,6 @@ static void file_groups_callback(GKeyFile *kf,
 }
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(GOptionEntry, free)
-typedef char *char_p_shallow;
-G_DEFINE_AUTOPTR_CLEANUP_FUNC(char_p_shallow, g_free)
 
 void config_load_ext(int *argc, char ***argv, GOptionEntry *app_entries, const char *description,
 		char *default_config, char *default_section,
@@ -218,14 +216,14 @@ void config_load_ext(int *argc, char ***argv, GOptionEntry *app_entries, const c
 {
 	g_autoptr(GOptionContext) c = NULL;
 	g_autoptr(GError) er = NULL;
-	g_autoptr(char) use_section = NULL;
+	g_autofree char *use_section = NULL;
 	const char *use_config;
 	int fatal = 0;
 	g_autoptr(char_p) saved_argv_arr = g_strdupv(*argv);
-	g_autoptr(char_p_shallow) saved_argv = __g_memdup(saved_argv_arr, sizeof(char *) * (*argc + 1));
+	g_autofree char **saved_argv = __g_memdup(saved_argv_arr, sizeof(char *) * (*argc + 1));
 	int saved_argc = *argc;
 	gboolean version = false;
-	g_autoptr(char) opus_application = NULL;
+	g_autofree char *opus_application = NULL;
 
 	rtpe_common_config_ptr = cconfig;
 
