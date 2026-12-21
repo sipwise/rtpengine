@@ -17,6 +17,7 @@ enum xmlrpc_format {
 enum log_format {
 	LF_DEFAULT = 0,
 	LF_PARSABLE,
+	LF_JSON,
 
 	__LF_LAST
 };

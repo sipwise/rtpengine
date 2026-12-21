@@ -374,7 +374,7 @@ at the command line. See the __\-\-config-file__ option below for details.
     encoded in JSON format, and written as soon as the end of an event is
     detected.
 
-- __\-\-log-format=default__\|__parsable__
+- __\-\-log-format=default__\|__parsable__\|__json__
 
     Selects between multiple log output styles.
     The default is to prefix log lines with a description of the relevant
@@ -382,6 +382,13 @@ at the command line. See the __\-\-config-file__ option below for details.
     The __parsable__ output style is similar, but makes the ID easier to
     parse by enclosing it in quotes, such as __\[ID="CALLID"\]__
     or __\[ID="CALLID" port="12345"\]__.
+    The __json__ output style writes each log entry as a single JSON
+    object, such as
+    __{"level":"INFO","ID":"CALLID","port":12345,"message":"..."}__,
+    with the message and all IDs escaped as JSON strings. In this mode
+    __\-\-split-logs__ and __\-\-max-log-line-length__ are ignored, so
+    each entry stays on one line. When logging to stderr, use
+    __\-\-no-log-timestamps__ to get one plain JSON object per line.
 
 - __\-\-dtmf-log-dest=__*IP46*:*PORT*
 
