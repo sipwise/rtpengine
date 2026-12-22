@@ -839,6 +839,7 @@ static int dtls_setup_crypto(struct packet_stream *ps, struct dtls_connection *d
 	int i;
 	const struct crypto_suite *cs;
 	unsigned char keys[2 * (SRTP_MAX_MASTER_KEY_LEN + SRTP_MAX_MASTER_SALT_LEN)];
+	size_t keys_len;
 	struct crypto_params client, server;
 
 	err = "no SRTP protection profile negotiated";
@@ -858,7 +859,11 @@ static int dtls_setup_crypto(struct packet_stream *ps, struct dtls_connection *d
 	goto error;
 
 found:
-	i = SSL_export_keying_material(d->ssl, keys, sizeof(keys), "EXTRACTOR-dtls_srtp",
+	/* RFC 5764 section 4.2: request exactly the length needed by the negotiated
+	 * profile. With (D)TLS 1.3 the length is an input of the key derivation, so
+	 * requesting more produces entirely different keys */
+	keys_len = 2 * (cs->master_key_len + cs->master_salt_len);
+	i = SSL_export_keying_material(d->ssl, keys, keys_len, "EXTRACTOR-dtls_srtp",
 			strlen("EXTRACTOR-dtls_srtp"), NULL, 0, 0);
 	err = "failed to export keying material";
 	if (i != 1)
