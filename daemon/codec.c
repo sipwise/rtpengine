@@ -622,6 +622,9 @@ static const char *__make_transform_handler(struct codec_handler *handler) {
 	__auto_type call = media->call;
 
 	if (tfh) {
+		if (!tfh->transform_media)
+			return "transform unavailable";
+
 		if (handler->transform->tcc != tcc) {
 			ilogs(codec, LOG_DEBUG, "Transform handler mismatched, resetting");
 			obj_release(handler->transform);
@@ -654,6 +657,8 @@ static const char *__make_transform_handler(struct codec_handler *handler) {
 
 		tfh->transform_media = call_make_transform_media(tfh->transform_ml, &media->type, media->type_id,
 				&STR_NULL, &tcc->transform, &tcc->local_interface);
+		if (!tfh->transform_media)
+			return "too many medias";
 
 		codec_store_add_raw(&tfh->transform_media->codecs, rtp_payload_type_dup(&handler->dest_pt));
 

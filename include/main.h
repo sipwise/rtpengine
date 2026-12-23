@@ -36,6 +36,7 @@ enum endpoint_learning {
 #define RTPE_CONFIG_INT_PARAMS \
 	X(kernel_table) \
 	X(max_sessions) \
+	X(max_medias) \
 	X(moh_max_duration) \
 	X(moh_max_repeats) \
 	X(redis_expires_secs) \

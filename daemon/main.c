@@ -90,6 +90,7 @@ struct rtpengine_config rtpe_config = {
 	// non-zero defaults
 	.kernel_table = -1,
 	.max_sessions = -1,
+	.max_medias = 16,
 	.redis_subscribed_keyspaces = G_QUEUE_INIT,
 	// use aggressive default intervals if enabled for detecting redis service IP failover rapidly
 	// (normally those are internal connections with low jitter and low loss)
@@ -892,6 +893,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "max-load",	0, 0,	G_OPTION_ARG_DOUBLE,	&max_load,	"Reject new sessions if load averages exceeds this value",	"FLOAT"	},
 		{ "max-cpu",	0, 0,	G_OPTION_ARG_DOUBLE,	&max_cpu,	"Reject new sessions if CPU usage (in percent) exceeds this value",	"FLOAT"	},
 		{ "max-bandwidth",0, 0,	G_OPTION_ARG_INT64,	&rtpe_config.bw_limit,	"Reject new sessions if bandwidth usage (in bytes per second) exceeds this value",	"INT"	},
+		{ "max-medias", 0, 0,	G_OPTION_ARG_INT,	&rtpe_config.max_medias,	"Maximum media sections per call",	"INT"	},
 		{ "homer",	0,  0, G_OPTION_ARG_STRING,	&homerp,	"Address of Homer server for RTCP stats","IP46|HOSTNAME:PORT"},
 		{ "homer-protocol",0,0,G_OPTION_ARG_STRING,	&homerproto,	"Transport protocol for Homer (default udp)",	"udp|tcp"	},
 		{ "homer-id",	0,  0, G_OPTION_ARG_INT,	&rtpe_config.homer_id,	"'Capture ID' to use within the HEP protocol", "INT"	},

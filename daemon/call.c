@@ -738,6 +738,9 @@ static struct call_media *call_get_media(struct call_monologue *ml, const str *t
 	unsigned int arr_index = want_index - 1;
 
 	// check if we have an existing media struct. resize array if needed
+	if (arr_index >= rtpe_config.max_medias)
+		return NULL;
+
 	if (arr_index >= ml->medias->len)
 		t_ptr_array_set_size(ml->medias, want_index);
 
@@ -3498,6 +3501,8 @@ static struct call_media *monologue_add_zero_media(struct call_monologue *sender
 	struct call_media *sender_media = NULL;
 	sp->rtp_endpoint.port = 0; /* pretend it was a zero stream */
 	sender_media = __get_media(sender_ml, sp, flags, 0, tracker);
+	if (!sender_media)
+		return NULL;
 	sender_media->media_sdp_id = sp->media_sdp_id;
 	media_update_type(sender_media, sp);
 	media_update_protocol(sender_media, sp);
@@ -4057,6 +4062,8 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 
 		/* sender's side, get by index */
 		sender_media = __get_media(sender_ml, sp, flags, 0, mid_tracker_sender);
+		if (!sender_media)
+			continue;
 		sender_media->media_sdp_id = sp->media_sdp_id;
 
 		/* keep it for future inconsistency checks (medias ignored/removed by the answerer) */
@@ -4083,6 +4090,8 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 			ilog(LOG_DEBUG, "No matching media (index: %d) using subscription, just use an index.", sp->index);
 			receiver_media = __get_media(receiver_ml, sp, flags, sp->index - medias_offset,
 					mid_tracker_receiver);
+			if (!receiver_media)
+				continue;
 		}
 		receiver_media->media_sdp_id = sp->media_sdp_id;
 
@@ -4668,6 +4677,8 @@ bool monologue_publish(struct call_monologue *ml, sdp_streams_q *streams, sdp_ng
 	for (__auto_type l = streams->head; l; l = l->next) {
 		struct stream_params *sp = l->data;
 		struct call_media *media = __get_media(ml, sp, flags, 0, mid_tracker);
+		if (!media)
+			continue;
 
 		media_init_from_flags(media, flags);
 		media_set_audio_player(media, flags);
@@ -4794,6 +4805,8 @@ static bool monologue_subscribe_request1(struct call_media *src_media, struct ca
 			dst_media = call_get_media(dst_ml, &src_media->type, src_media->type_id,
 					NULL, false, dst_ml->medias->len + 1, mid_tracker_dst);
 		}
+		if (!dst_media)
+			return false;
 	}
 
 	/* subscribe dst_ml (subscriber) to src_ml, don't forget to carry the egress flag, if required */
@@ -6879,6 +6892,8 @@ struct call_media *call_make_transform_media(struct call_monologue *ml, const st
 {
 	struct call_media *ret = call_get_media(ml, type, type_id, media_id, false, ml->medias->len + 1,
 			str_ht_null());
+	if (!ret)
+		return NULL;
 
 	if (!media_id->len)
 		generate_mid(ret, ret->unique_id);

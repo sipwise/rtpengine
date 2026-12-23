@@ -905,6 +905,10 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
     Bandwidth usage is sampled in 1-second intervals and is based on
     received packets, not sent packets.
 
+- __\-\-max-medias=__*INT*
+
+    Maximum number of media sections per call (participant). Defaults to 16.
+
 - __\-\-max-recv-iters=__*INT*
 
     This parameter sets maximum continuous reading cycles in UDP poller loop,
