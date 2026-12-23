@@ -2879,7 +2879,6 @@ static void __call_monologue_init_from_flags(struct call_monologue *ml, struct c
 {
 	call_t *call = ml->call;
 
-	call->last_signal_us = rtpe_now;
 	call->signal_seq++;
 	call->deleted_us = 0;
 	if (flags->force_strip_extmap)
@@ -6376,13 +6375,14 @@ static void monologue_delete_iter(struct call_monologue *a, int64_t delete_delay
  * Must be called with call->master_lock held in W.
  */
 struct call_monologue *call_get_monologue(call_t *call, const str *fromtag) {
+	call->last_signal_us = rtpe_now;
 	return t_hash_table_lookup(call->tags, fromtag);
 }
 
 static struct call_monologue *call_get_monologue_alias(call_t *call, const str *fromtag,
 		sdp_ng_flags *flags, const str *sdp, const endpoint_t *ep)
 {
-	__auto_type ret = t_hash_table_lookup(call->tags, fromtag);
+	__auto_type ret = call_get_monologue(call, fromtag);
 	if (ret)
 		return ret;
 
