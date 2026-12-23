@@ -920,6 +920,21 @@ send_resp:
 	CH(homer_trace_msg_out, hctx, reply);
 }
 
+
+static bool is_valid_cookie(const str *cookie) {
+	if (cookie->len <= 0 || cookie->len > 32)
+		return false;
+	for (size_t i = 0; i < cookie->len; i++) {
+		if (cookie->s[i] <= 32)
+			return false;
+		if (cookie->s[i] >= 127)
+			return false;
+	}
+
+	return true;
+}
+
+
 int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const endpoint_t *local,
 		void (*cb)(str *, str *, const endpoint_t *, const endpoint_t *, ng_cb_arg),
 		ng_cb_arg a, struct obj *ref)
@@ -931,7 +946,8 @@ int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const endpoi
 	str data;
 	str_chr_str(&data, buf, ' ');
 	if (!data.s || data.s == buf->s) {
-		ilogs(control, LOG_WARNING, "Received invalid NG data (no cookie) from %s: " STR_FORMAT_M,
+		ilogs(control, LOG_WARNING | LOG_FLAG_LIMIT,
+				"Received invalid NG data (no cookie) from %s: " STR_FORMAT_M,
 				addr, STR_FMT_M(buf));
 		return -1;
 	}
@@ -940,6 +956,13 @@ int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const endpoi
 	cookie.len -= data.len;
 	*data.s++ = '\0';
 	data.len--;
+
+	if (!is_valid_cookie(&cookie)) {
+		ilogs(control, LOG_WARNING | LOG_FLAG_LIMIT,
+				"Rejecting NG data with invalid cookie from %s: " STR_FORMAT_M,
+				addr, STR_FMT_M(buf));
+		return -1;
+	}
 
 	cache_entry *cached = cookie_cache_lookup(&ng_cookie_cache, &cookie);
 	if (cached) {
