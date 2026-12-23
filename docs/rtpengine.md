@@ -76,13 +76,12 @@ at the command line. See the __\-\-config-file__ option below for details.
     Takes an integer argument and specifies which kernel table to use for
     in-kernel packet forwarding.
     See the section on in-kernel operation in the `README.md` for more detail.
-    Optional and defaults to zero.
-    If in-kernel operation is not desired, a negative number can be specified.
+    Optional and defaults to -1. A negative number disables in-kernel forwarding.
 
 - __\-\-nftables-chain=__*CHAIN*
 
     Name of the netfilter chain in which to create the custom forwarding rule
-    required for in-kernel packet forwarding. Defaults to __rtpengine__. Only
+    required for in-kernel packet forwarding. Defaults to `rtpengine_` followed by the table number. Only
     used if in-kernel packet forwarding is enabled (__table__ set to zero or
     higher).
 
@@ -312,7 +311,7 @@ at the command line. See the __\-\-config-file__ option below for details.
 
     Both take an integer as argument and together define the local port range
     from which __rtpengine__ will allocate UDP ports for media traffic relay.
-    Default to 30000 and 40000 respectively.
+    Default to 30000 and 39999 respectively.
 
     If multiple interfaces are configured and if the new configuration-file
     based syntax is in use, then different port ranges can be configure for
