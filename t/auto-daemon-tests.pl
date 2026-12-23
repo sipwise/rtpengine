@@ -45,6 +45,21 @@ my ($sock_a, $sock_b, $sock_c, $sock_d, $port_a, $port_b, $ssrc, $ssrc_b, $resp,
 
 new_call;
 
+eval {
+rtpe_req('offer', 'broken m= line', { 'from-tag' => ft(), sdp => <<SDP });
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+c=IN IP4 198.51.100.50
+t=0 0
+m=x
+SDP
+};
+
+
+
+new_call;
+
 offer('re-invite with strip+offer', { }, <<SDP);
 v=0
 o=- 1545997027 1 IN IP4 198.51.100.11
