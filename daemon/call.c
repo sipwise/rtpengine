@@ -3199,8 +3199,17 @@ static void media_update_extmap(struct call_media *media, struct stream_params *
 	t_queue_init(&sp->extmap);
 
 	// init entries
-	for (__auto_type ll = media->extmap.head; ll; ll = ll->next) {
+	for (extmap_list *ll = media->extmap.head, *next; ll; ll = next) {
+		next = ll->next;
 		__auto_type ext = ll->data;
+
+		// duplicate ID?
+		__auto_type dup_ext = t_hash_table_lookup(media->extmap_ht, GUINT_TO_POINTER(ext->id));
+		if (dup_ext) {
+			t_queue_delete_link(&media->extmap, ll);
+			rtp_extension_free(ext);
+			continue;
+		}
 
 		// previously present?
 		__auto_type orig_ext = t_hash_table_lookup(orig, GUINT_TO_POINTER(ext->id));
