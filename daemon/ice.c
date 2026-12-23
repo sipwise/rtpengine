@@ -537,6 +537,9 @@ void ice_update(struct ice_agent *ag, struct stream_params *sp, bool allow_reset
 		/* skip invalid */
 		if (!cand->component_id || cand->component_id > G_N_ELEMENTS(components))
 			continue;
+		if (endpoint_is_denied(&cand->endpoint))
+			continue;
+
 		__auto_type ps = components[cand->component_id - 1];
 
 		if (ps) /* only count active components */
