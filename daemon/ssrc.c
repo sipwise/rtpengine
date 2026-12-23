@@ -746,6 +746,8 @@ uint32_t ssrc_jitter(struct ssrc_entry_call *se) {
 
 // call master lock held in R
 void ssrc_collect_metrics(struct call_media *media) {
+	LOCK(&media->ssrc_hash_in.lock);
+
 	for (GList *l = media->ssrc_hash_in.nq.head; l; l = l->next) {
 		struct ssrc_entry_call *s = l->data;
 		if (!s)

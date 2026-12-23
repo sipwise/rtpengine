@@ -251,6 +251,8 @@ no_sfd:
 		if (call_media_is_transcoding(media))
 			hlp->transcoded_media++;
 
+		{
+		LOCK(&media->ssrc_hash_in.lock);
 		for (__auto_type l = media->ssrc_hash_in.nq.head; l; l = l->next) {
 			struct ssrc_entry_call *ctx = l->data;
 
@@ -258,13 +260,17 @@ no_sfd:
 				payload_tracker_add(&ctx->tracker,
 						atomic_get_na(&ctx->stats->last_pt));
 		}
+		}
 
+		{
+		LOCK(&media->ssrc_hash_out.lock);
 		for (__auto_type l = media->ssrc_hash_out.nq.head; l; l = l->next) {
 			struct ssrc_entry_call *ctx = l->data;
 
 			if (rtpe_now - (int64_t )atomic64_get_na(&ctx->stats->last_packet_us) < 2000000L)
 				payload_tracker_add(&ctx->tracker,
 						atomic_get_na(&ctx->stats->last_pt));
+		}
 		}
 	}
 
