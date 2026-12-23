@@ -1132,6 +1132,8 @@ static struct ice_candidate_pair *__learned_candidate(struct ice_agent *ag, stre
 
 pair:
 	pair = __pair_candidate(sfd, ag, cand);
+	if (!pair)
+		return NULL;
 	PAIR_SET(pair, LEARNED);
 	__all_pairs_list(ag);
 
