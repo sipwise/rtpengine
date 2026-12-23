@@ -1867,7 +1867,7 @@ m=audio 3028 RTP/SAVP 0
 a=setup:actpass
 a=fingerprint:sha-256 $fingerprint
 a=tls-id:xxxxxxxxxxxxxxxx
-a=ice-pwd:bd5e8b
+a=ice-pwd:bd5e8bxxxxxxxxxxxxxxxxxx
 a=ice-ufrag:q275
 a=candidate:aaa 1 UDP 2130706431 198.51.100.35 3028 typ host
 -----------------------------------
@@ -1884,7 +1884,7 @@ SDP
 
 # receive check and respond
 @ret1 = rcv($sock_a, -1, qr/^\x00\x01\x00.\x21\x12\xa4\x42(............)\x80\x22\x00.rtpengine.*?\x00\x06\x00\x0dq275:(........)\x00\x00\x00\x80\x29\x00\x08........\x00\x24\x00\x04\x6e\xff\xff\xff\x00\x08\x00\x14....................\x80\x28\x00\x04....$/s);
-snd($sock_a, $ret1[0], NGCP::Rtpclient::ICE::stun_succ($ret1[0], $ret1[2], 'bd5e8b'));
+snd($sock_a, $ret1[0], NGCP::Rtpclient::ICE::stun_succ($ret1[0], $ret1[2], 'bd5e8bxxxxxxxxxxxxxxxxxx'));
 
 # passive connect (accept) DTLS
 $mux->add($sock_a);

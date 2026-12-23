@@ -475,6 +475,28 @@ void ice_restart(struct ice_agent *ag) {
 	__ice_reset(ag, true);
 }
 
+
+static bool is_valid_ice_string(const str *s, size_t min, size_t max) {
+	if (s->len < min || s->len > max)
+		return false;
+	for (size_t i = 0; i < s->len; i++) {
+		char c = s->s[i];
+		if (c == '+')
+			continue;
+		if (c == '/')
+			continue;
+		if (c >= '0' && c <= '9')
+			continue;
+		if (c >= 'A' && c <= 'Z')
+			continue;
+		if (c >= 'a' && c <= 'z')
+			continue;
+		return false;
+	}
+	return true;
+}
+
+
 /* called with the call lock held in W, hence agent doesn't need to be locked */
 void ice_update(struct ice_agent *ag, struct stream_params *sp, bool allow_reset) {
 	struct ice_candidate *cand, *dup;
@@ -504,9 +526,9 @@ void ice_update(struct ice_agent *ag, struct stream_params *sp, bool allow_reset
 		}
 
 		/* update remote info */
-		if (sp->ice_ufrag.s)
+		if (is_valid_ice_string(&sp->ice_ufrag, 4, 256))
 			ag->ufrag[0] = call_str_cpy(&sp->ice_ufrag);
-		if (sp->ice_pwd.s)
+		if (is_valid_ice_string(&sp->ice_pwd, 16, 256)) // more lenient for compatibility
 			ag->pwd[0] = call_str_cpy(&sp->ice_pwd);
 
 		candidates = &sp->ice_candidates;
@@ -538,6 +560,8 @@ void ice_update(struct ice_agent *ag, struct stream_params *sp, bool allow_reset
 		if (!cand->component_id || cand->component_id > G_N_ELEMENTS(components))
 			continue;
 		if (endpoint_is_denied(&cand->endpoint))
+			continue;
+		if (!is_valid_ice_string(&cand->foundation, 1, 32))
 			continue;
 
 		__auto_type ps = components[cand->component_id - 1];
