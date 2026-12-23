@@ -153,6 +153,12 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 		goto out;
 	}
 
+	// throw out incomplete calls
+	if (!c->last_signal_us) {
+		ilog(LOG_INFO, "Closing incomplete call");
+		goto timeout;
+	}
+
 	if (c->deleted_us && rtpe_now >= c->deleted_us
 			&& c->last_signal_us <= c->deleted_us)
 		goto delete;
@@ -162,8 +168,14 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 	}
 
 	// conference: call can be created without participants added
-	if (!c->streams.head)
+	// apply offer timeout
+	if (!c->streams.head) {
+		if (rtpe_now - c->last_signal_us >= rtpe_config.offer_timeout_us) {
+			ilog(LOG_INFO, "Closing empty call after offer-timeout");
+			goto timeout;
+		}
 		goto out;
+	}
 
 	// ignore media timeout if call was recently taken over
 	if (CALL_ISSET(c, FOREIGN_MEDIA)
