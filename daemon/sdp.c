@@ -1409,9 +1409,9 @@ new_session:
 				media->session = session;
 				attrs_init(&media->attributes);
 				errstr = "Error parsing m= line";
+				t_queue_push_tail(&session->media_streams, media);
 				if (!parse_media(&value, media))
 					goto error;
-				t_queue_push_tail(&session->media_streams, media);
 				media->s = full_line;
 				RESET_BANDWIDTH(media->bandwidth, -1);
 				media->media_sdp_id = media_sdp_id++;
