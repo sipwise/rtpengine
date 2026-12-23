@@ -1032,7 +1032,9 @@ INLINE void control_ng_send_generic(str *cookie, str *body, const endpoint_t *si
 	iov[2].iov_base = body->s;
 	iov[2].iov_len = body->len;
 
-	socket_sendiov(ul, iov, iovlen, sin, &from->address);
+	if (socket_sendiov(ul, iov, iovlen, sin, &from->address) == -1)
+		ilog(LOG_WARNING | LOG_FLAG_LIMIT, "Failed to send NG response to %s: %s",
+				endpoint_print_buf(sin), strerror(errno));
 }
 static void control_ng_send(str *cookie, str *body, const endpoint_t *sin, const endpoint_t *from,
 		socket_t *s)

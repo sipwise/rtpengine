@@ -59,7 +59,10 @@ static void control_udp_incoming(struct obj *obj, struct udp_buffer *udp_buf) {
 			iovlen = 2;
 		}
 
-		socket_sendiov(udp_buf->listener, iov, iovlen, &udp_buf->sin, &udp_buf->local_addr.address);
+		if (socket_sendiov(udp_buf->listener, iov, iovlen, &udp_buf->sin,
+					&udp_buf->local_addr.address) == -1)
+			ilog(LOG_WARNING | LOG_FLAG_LIMIT, "Failed to send UDP response to %s: %s",
+					endpoint_print_buf(&udp_buf->sin), strerror(errno));
 
 		pcre2_substring_list_free((SUBSTRING_FREE_ARG) out);
 		pcre2_match_data_free(md);
@@ -120,7 +123,10 @@ static void control_udp_incoming(struct obj *obj, struct udp_buffer *udp_buf) {
 			iov[2].iov_len = 9;
 			iovlen++;
 		}
-		socket_sendiov(udp_buf->listener, iov, iovlen, &udp_buf->sin, &udp_buf->local_addr.address);
+		if (socket_sendiov(udp_buf->listener, iov, iovlen, &udp_buf->sin,
+					&udp_buf->local_addr.address) == -1)
+			ilog(LOG_WARNING | LOG_FLAG_LIMIT, "Failed to send UDP response to %s: %s",
+					endpoint_print_buf(&udp_buf->sin), strerror(errno));
 	}
 
 	if (reply.len) {
