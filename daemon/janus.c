@@ -1779,8 +1779,9 @@ static const char *websocket_janus_process_json(struct websocket_message *wm,
 
 	if (json_reader_read_member(reader, "admin_secret")) {
 		const char *admin_secret = json_reader_get_string_value(reader);
-		if (janus_cmd && rtpe_config.janus_secret && !strcmp(admin_secret, rtpe_config.janus_secret))
-				authorised = true;
+		if (admin_secret && janus_cmd && rtpe_config.janus_secret
+				&& !strcmp(admin_secret, rtpe_config.janus_secret))
+			authorised = true;
 	}
 	json_reader_end_member(reader);
 
