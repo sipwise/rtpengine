@@ -215,7 +215,7 @@ INLINE ssize_t socket_sendiov(socket_t *s, const struct iovec *v, unsigned int l
 	return socket_sendmsg(s, &mh, dst);
 }
 INLINE ssize_t socket_sendto_from(socket_t *s, const void *b, size_t l, const endpoint_t *dst, sockaddr_t *src) {
-	return socket_sendiov(s, &(struct iovec) { .iov_base = (void *) b, .iov_len = l }, l, dst, src);
+	return socket_sendiov(s, &(struct iovec) { .iov_base = (void *) b, .iov_len = l }, 1, dst, src);
 }
 
 struct timeval32 {
