@@ -54,6 +54,36 @@ static void opus_init(struct rtp_payload_type *pt) {
 	ilog(LOG_DEBUG, "Using default bitrate of %i bps for %i-channel Opus", pt->bitrate, pt->channels);
 }
 
+static AVFrame *opus_frame(decoder_t *dec, int samples) {
+	AVFrame *frame = av_frame_alloc();
+	frame->nb_samples = samples;
+	frame->format = AV_SAMPLE_FMT_S16;
+	frame->sample_rate = dec->in_format.clockrate;
+	DEF_CH_LAYOUT(&frame->CH_LAYOUT, dec->in_format.channels);
+	frame->pts = dec->pts;
+	if (av_frame_get_buffer(frame, 0) < 0)
+		abort();
+	return frame;
+}
+
+// Native libopus has no AVPacket to supply the generic silence generator's
+// timestamp. Use the same decoder clock and PTS as a received Opus frame.
+static int libopus_silence(decoder_t *dec, frame_q *out, int ptime) {
+	if (ptime <= 0 || ptime > 120)
+		return -1;
+
+	AVFrame *frame = opus_frame(dec, ptime * dec->in_format.clockrate / 1000);
+	av_samples_set_silence(frame->extended_data, 0, frame->nb_samples,
+			dec->in_format.channels, frame->format);
+	t_queue_push_tail(out, frame);
+	return 0;
+}
+
+static const dtx_method_t dtx_method_opus_silence = {
+	.method_id = DTX_SILENCE,
+	.do_dtx = libopus_silence,
+};
+
 static const char *libopus_decoder_init(decoder_t *dec, const str *extra_opts) {
 	if (dec->in_format.channels != 1 && dec->in_format.channels != 2)
 		return "invalid number of channels";
@@ -83,14 +113,7 @@ static void libopus_decoder_close(decoder_t *dec) {
 static int libopus_decoder_input(decoder_t *dec, const str *data, frame_q *out, bool mark) {
 	// get frame with buffer large enough for the max: an Opus packet can
 	// carry up to 120 ms of audio, at whatever rate the decoder runs at
-	AVFrame *frame = av_frame_alloc();
-	frame->nb_samples = dec->in_format.clockrate * 120 / 1000;
-	frame->format = AV_SAMPLE_FMT_S16;
-	frame->sample_rate = dec->in_format.clockrate;
-	DEF_CH_LAYOUT(&frame->CH_LAYOUT, dec->in_format.channels);
-	frame->pts = dec->pts;
-	if (av_frame_get_buffer(frame, 0) < 0)
-		abort();
+	AVFrame *frame = opus_frame(dec, dec->in_format.clockrate * 120 / 1000);
 
 	int ret = opus_decode(dec->opus, (unsigned char *) data->s, data->len,
 			(int16_t *) frame->extended_data[0], frame->nb_samples, 0);
@@ -459,7 +482,7 @@ static const codec_def_t opus = {
 	.select_encoder_format = opus_select_encoder_format,
 	.select_decoder_format = opus_select_decoder_format,
 	.dtx_methods = {
-		[DTX_SILENCE] = &dtx_method_silence,
+		[DTX_SILENCE] = &dtx_method_opus_silence,
 		[DTX_CN] = &dtx_method_cn,
 	},
 	.support_encoding = 1,
