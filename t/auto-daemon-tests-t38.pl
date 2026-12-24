@@ -77,6 +77,8 @@ sub t38_gw_test {
 	my $num_ec = $opts{num_ec} // 3;
 	my $span = $opts{span} // 1;
 	my $fec = $span > 1;
+	my $pl = ($opts{pl} // 0);
+	$pl = $pl ? 100 / $pl : 0;
 
 	# speed is controlled by the PCM generator
 	while (!$done && sysread($pcm_src, $buf = '', 160) == 160) {
@@ -151,7 +153,7 @@ sub t38_gw_test {
 				$ec_span, $ec_ents, $ec_list);
 
 			# send
-			snd($t38_sock, $t38_port, $udptl);
+			snd($t38_sock, $t38_port, $udptl) if (!$pl || $seq_out % $pl != 0);
 		}
 
 		# read from our UDPTL source?
@@ -258,6 +260,129 @@ sub t38_gw_test {
 
 }
 
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.1 4100)], [qw(198.51.100.3 4102)]);
+
+($port_a) = offer('FEC span 5 w PL', { 'T.38' => [ 'decode' ], ICE => 'remove',
+	'codec' => { 'transcode' => ['PCMA'] } }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=image 4100 udptl t38
+c=IN IP4 198.51.100.1
+a=sendrecv
+a=T38FaxVersion:0
+a=T38MaxBitRate:14400
+a=T38FaxRateManagement:transferredTCF
+a=T38FaxMaxBuffer:262
+a=T38FaxMaxDatagram:300
+a=T38FaxUdpEC:t38UDPFEC
+a=T38FaxUdpFECMaxSpan:5
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_b) = answer('FEC span 5 w PL', { ICE => 'remove' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=audio 4102 RTP/AVP 8
+c=IN IP4 198.51.100.3
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=image PORT udptl t38
+c=IN IP4 203.0.113.1
+a=T38FaxVersion:0
+a=T38MaxBitRate:14400
+a=T38FaxRateManagement:transferredTCF
+a=T38FaxMaxBuffer:1800
+a=T38FaxMaxDatagram:512
+a=T38FaxUdpEC:t38UDPFEC
+a=sendrecv
+SDP
+
+
+t38_gw_test('FEC span 5 w PL',
+	'./spandsp_send_fax_pcm test.tif',
+	'./spandsp_recv_fax_t38 out.tif',
+	span => 5, pl => 10);
+
+
+
+($sock_a, $sock_b) = new_call([qw(198.51.100.1 4400)], [qw(198.51.100.3 4402)]);
+
+($port_a) = offer('plain T.38, forward invite w PL', { 'T.38' => [ 'decode' ], ICE => 'remove',
+	'codec' => { 'transcode' => ['PCMA'] } }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=image 4400 udptl t38
+c=IN IP4 198.51.100.1
+a=sendrecv
+a=T38FaxVersion:0
+a=T38MaxBitRate:14400
+a=T38FaxRateManagement:transferredTCF
+a=T38FaxMaxBuffer:262
+a=T38FaxMaxDatagram:300
+a=T38FaxUdpEC:t38UDPRedundancy
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.1
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+($port_b) = answer('plain T.38, forward invite w PL', { ICE => 'remove' }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=audio 4402 RTP/AVP 8
+c=IN IP4 198.51.100.3
+a=sendrecv
+--------------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.3
+s=tester
+t=0 0
+m=image PORT udptl t38
+c=IN IP4 203.0.113.1
+a=T38FaxVersion:0
+a=T38MaxBitRate:14400
+a=T38FaxRateManagement:transferredTCF
+a=T38FaxMaxBuffer:1800
+a=T38FaxMaxDatagram:512
+a=T38FaxUdpEC:t38UDPRedundancy
+a=sendrecv
+SDP
+
+
+t38_gw_test('plain T.38, forward invite w PL',
+	'./spandsp_send_fax_pcm test.tif',
+	'./spandsp_recv_fax_t38 out.tif',
+	pl => 10);
 
 
 
@@ -987,7 +1112,6 @@ SDP
 
 
 
-# XXX packet loss tests
 # XXX tests of different SDP options
 
 
