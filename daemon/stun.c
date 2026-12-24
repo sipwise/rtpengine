@@ -140,7 +140,7 @@ static int stun_attributes(struct stun_attrs *out, str *s, uint16_t *unknowns, s
 		attr = *s;
 		attr.len = len;
 
-		len = (len + 3) & 0xfffc;
+		len = (len + 3) & 0x1fffc;
 		if (str_shift(s, len))
 			return -1;
 
