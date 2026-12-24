@@ -1261,8 +1261,11 @@ bool __init_stream(struct packet_stream *ps) {
 			if (!PS_ISSET(ps, FINGERPRINT_VERIFIED) && media->fingerprint.hash_func
 					&& media->fingerprint.digest_len && ps->dtls_cert)
 			{
-				if (dtls_verify_cert(ps))
+				if (dtls_verify_cert(ps)) {
+					call_stream_crypto_reset(ps);
+					dtls_shutdown(ps);
 					return false;
+				}
 			}
 		}
 	}
