@@ -3919,6 +3919,33 @@ static bool dtx_contiguous_clock(const struct transcode_packet *pkt, const struc
 	return steps && gap == (uint64_t) steps * tspp;
 }
 
+// Inspect only the next queued packet. Never delay playout to wait for redundancy.
+static void dtx_lookahead(struct decoder_lookahead *next, struct dtx_buffer *dtxb,
+		struct codec_ssrc_handler *ch, unsigned long ts, const struct rtp_header *prev)
+{
+	// An asynchronous decoder may still be working on an earlier packet.
+	if (rtpe_config.codec_num_threads || ch->chain || ch->decode_only || !ch->decoder || !ch->decoder->recover)
+		return;
+
+	LOCK(&dtxb->lock);
+	struct dtx_packet *head = t_queue_peek_head(&dtxb->packets);
+	if (dtxb->csh != ch || dtxb->head_ts != ts || dtxb->tspp <= 0 || !head || !head->packet
+			|| head->decoder_handler != ch || head->dtx_func != __rtp_decode)
+		return;
+
+	const struct transcode_packet *pkt = head->packet;
+	if (!dtx_contiguous_clock(pkt, prev, dtxb->tspp))
+		return;
+
+	uint32_t gap = pkt->ts - ntohl(prev->timestamp);
+	uint32_t ahead = pkt->ts - ts;
+	if (!ahead || ahead >= gap || ahead % dtxb->tspp)
+		return;
+
+	next->offset_ms = (ahead / dtxb->tspp) * dtxb->ptime;
+	next->payload = str_dup(pkt->payload);
+}
+
 static void __dtx_send_later(struct codec_timer *ct) {
 	struct dtx_buffer *dtxb = (void *) ct;
 	struct media_packet mp_copy = {0,};
@@ -4183,11 +4210,16 @@ static void __dtx_send_later(struct codec_timer *ct) {
 		if (rtpe_config.max_dtx_us <= 0 || diff < rtpe_config.max_dtx_us) {
 			ilogs(dtx, LOG_DEBUG, "RTP media for TS %lu missing, triggering DTX", ts);
 
+			struct decoder_lookahead next = {0};
+			dtx_lookahead(&next, dtxb, ch, ts, mp_copy.rtp);
+
 			// synthetic packet
 			mp_copy.rtp->seq_num = htons(ntohs(mp_copy.rtp->seq_num) + 1);
 
-			ret = decoder_dtx(ch->decoder, ts, ptime,
+			ret = decoder_dtx(ch->decoder, ts, ptime, next.payload ? &next : NULL,
 					ch->handler->packet_decoded, ch, &mp_copy);
+			if (next.payload)
+				str_free(next.payload);
 			filled = !ret && ch->decoder->dtx.discard_late;
 			if (ret)
 				ilogs(dtx, LOG_WARN | LOG_FLAG_LIMIT,

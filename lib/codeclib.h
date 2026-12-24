@@ -160,6 +160,16 @@ struct encoder_callback_s {
 	} evs;
 };
 union codec_options_u {
+#ifdef OPUS_SET_DRED_DURATION
+	struct {
+		OpusDREDDecoder *decoder;
+		OpusDRED *dred;
+		str *packet;
+		int coverage, end;
+		unsigned int duration;
+	} opus;
+#endif
+
 	struct {
 		const unsigned int *bits_per_frame;
 		const unsigned int *bitrates;
@@ -312,12 +322,19 @@ struct dtx_method_s {
 	};
 };
 
+// A later packet already queued when the current frame is due.
+struct decoder_lookahead {
+	str *payload;
+	unsigned int offset_ms;
+};
+
 struct decoder_s {
 	codec_def_t *def;
 	struct fraction clockrate_fact;
 	codec_options_t codec_options;
 	union codec_format_options format_options;
 	dtx_method_t dtx;
+	bool (*recover)(decoder_t *, const struct decoder_lookahead *, int ptime, frame_q *);
 
 	format_t in_format,
 		 dec_out_format,
@@ -489,7 +506,7 @@ int decoder_input_data_ptime(decoder_t *dec, const str *data, unsigned long ts, 
 gboolean decoder_has_dtx(decoder_t *);
 int decoder_switch_dtx(decoder_t *dec, enum dtx_method);
 int decoder_set_cn_dtx(decoder_t *dec, const str *);
-int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime,
+int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime, const struct decoder_lookahead *next,
 		int (*callback)(decoder_t *, AVFrame *, void *u1, void *u2), void *u1, void *u2);
 
 
