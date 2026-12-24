@@ -1140,6 +1140,8 @@ static void call_stream_crypto_reset(struct packet_stream *ps) {
 		return;
 
 	crypto_reset(&ps->crypto);
+	for (auto_iter(l, ps->sfds.head); l; l = l->next)
+		crypto_reset(&l->data->crypto);
 	call_media_reset_crypto_roc(ps->media);
 }
 
