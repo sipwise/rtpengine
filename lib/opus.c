@@ -82,6 +82,7 @@ static int libopus_silence(decoder_t *dec, frame_q *out, int ptime) {
 static const dtx_method_t dtx_method_opus_silence = {
 	.method_id = DTX_SILENCE,
 	.do_dtx = libopus_silence,
+	.discard_late = true,
 };
 
 static const char *libopus_decoder_init(decoder_t *dec, const str *extra_opts) {

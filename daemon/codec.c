@@ -133,6 +133,7 @@ struct dtx_buffer {
 	uint32_t ssrc;
 	int64_t start_us;
 	unsigned int discard_old_count;
+	bool head_filled;
 };
 struct dtx_packet {
 	struct transcode_packet *packet;
@@ -3904,6 +3905,20 @@ static bool (*__dtx_handle_drift)(struct dtx_buffer *dtxb, unsigned long ts,
 		int64_t tv_diff, int64_t ts_diff,
 		struct codec_ssrc_handler *ch);
 
+// Check the fixed-ptime progression from the last real media packet. The
+// sequence and timestamp differences are modulo their respective RTP widths.
+static bool dtx_contiguous_clock(const struct transcode_packet *pkt, const struct rtp_header *prev,
+		int tspp)
+{
+	if (!prev || tspp <= 0 || pkt->p.marker || pkt->rtp.ssrc != prev->ssrc
+			|| (prev->m_pt & 0x7f) != (pkt->rtp.m_pt & 0x7f))
+		return false;
+
+	uint16_t steps = pkt->p.seq - ntohs(prev->seq_num);
+	uint32_t gap = pkt->ts - ntohl(prev->timestamp);
+	return steps && gap == (uint64_t) steps * tspp;
+}
+
 static void __dtx_send_later(struct codec_timer *ct) {
 	struct dtx_buffer *dtxb = (void *) ct;
 	struct media_packet mp_copy = {0,};
@@ -3912,6 +3927,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 	int p_left = 0;
 	int64_t tv_diff = -1, ts_diff = 0;
 	bool discarded_old = false;
+	bool filled = false;
 
 	mutex_lock(&dtxb->lock);
 
@@ -3934,6 +3950,28 @@ static void __dtx_send_later(struct codec_timer *ct) {
 			ts_diff = ts - dtxb->head_ts;
 			int64_t ts_diff_us = ts_diff * 1000000LL / dtxb->clockrate;
 
+			// A packet arriving just after its DTX replacement has the
+			// current head timestamp, but is newer than the last real
+			// packet. Drop it before drift correction can play it twice.
+			bool already_played = dtxb->head_filled && dtxp->packet
+					&& (uint32_t) ts == (uint32_t) dtxb->head_ts
+				&& dtxp->decoder_handler == dtxb->csh && dtxp->dtx_func == __rtp_decode
+				&& dtx_contiguous_clock(dtxp->packet, dtxb->last_mp.rtp, dtxb->tspp);
+
+			if (already_played) {
+				t_queue_pop_head(&dtxb->packets);
+				dtx_packet_free(dtxp);
+				if (!dtxb->packets.length) {
+					// After a permanent increase in network delay the next
+					// packet may also be late. Give it one drift step, or
+					// skip a tick on a fixed timer, without advancing RTP.
+					dtxb->ct.next += rtpe_config.dtx_shift_us ?: dtxb->ptime * 1000;
+					timerthread_obj_schedule_abs(&dtxb->ct.tt_obj, dtxb->ct.next);
+					mutex_unlock(&dtxb->lock);
+					return;
+				}
+				continue;
+			}
 			if (!dtxb->head_ts)
 				; // first packet
 			else if (ts_diff_us < -100000 || dtxb->discard_old_count > 3)
@@ -4150,6 +4188,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 
 			ret = decoder_dtx(ch->decoder, ts, ptime,
 					ch->handler->packet_decoded, ch, &mp_copy);
+			filled = !ret && ch->decoder->dtx.discard_late;
 			if (ret)
 				ilogs(dtx, LOG_WARN | LOG_FLAG_LIMIT,
 						"Decoder error handling DTX/lost packet");
@@ -4176,6 +4215,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 
 	mutex_lock(&dtxb->lock);
 
+	dtxb->head_filled = filled;
 	if (ptime > 0) {
 		if (ptime != dtxb->ptime) {
 			dtxb->ptime = ptime;
@@ -4221,6 +4261,7 @@ static void __dtx_soft_shutdown(struct dtx_buffer *dtxb) {
 	}
 	t_queue_clear_full(&dtxb->packets, dtx_packet_free);
 	dtxb->head_ts = 0;
+	dtxb->head_filled = false;
 }
 static void __dtx_shutdown(struct dtx_buffer *dtxb) {
 	__dtx_soft_shutdown(dtxb);

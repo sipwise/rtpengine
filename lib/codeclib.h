@@ -298,6 +298,7 @@ enum codec_event {
 
 struct dtx_method_s {
 	enum dtx_method method_id;
+	bool discard_late; // a replacement occupies the original packet's slot
 
 	int (*init)(decoder_t *);
 	void (*cleanup)(decoder_t *);
