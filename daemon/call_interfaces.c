@@ -154,7 +154,7 @@ static void updated_created_from(call_t *c, const char *addr) {
 		c->created_from = memory_arena_str_cpy_c_lw(addr);
 }
 
-static str call_update_lookup_udp(char **out, enum ng_opmode opmode, const char* addr) {
+static str call_update_lookup_udp(char **out, enum ng_opmode opmode, const char *addr) {
 	call_t *c;
 	struct call_monologue *monologues[2]; /* subscriber lists of both monologues */
 	sdp_streams_q q = TYPED_GQUEUE_INIT;
@@ -230,7 +230,7 @@ out:
 	return ret;
 }
 
-str call_update_udp(char **out, const char* addr) {
+str call_update_udp(char **out, const char *addr) {
 	return call_update_lookup_udp(out, OP_OFFER, addr);
 }
 str call_lookup_udp(char **out) {
