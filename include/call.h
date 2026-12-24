@@ -909,7 +909,7 @@ call_t *call_get_or_create(const str *callid, bool exclusive);
 call_t *call_get_opmode(const str *callid, enum ng_opmode opmode);
 void call_make_own_foreign(call_t *c, bool foreign);
 
-__attribute__((nonnull(1, 2, 3, 4)))
+__attribute__((nonnull(1, 2, 3, 4, 7)))
 int call_get_mono_dialogue(struct call_monologue *monologues[2],
 		call_t *call,
 		const str *callid,

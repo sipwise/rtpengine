@@ -6476,7 +6476,7 @@ static bool call_monologues_associations_left(call_t * c) {
  *
  * `dialogue` must be initialised to zero.
  */
-__attribute__((nonnull(1, 2, 3, 4)))
+__attribute__((nonnull(1, 2, 3, 4, 7)))
 static int call_get_monologue_new(struct call_monologue *monologues[2],
 		call_t *call,
 		const str *callid,
@@ -6571,7 +6571,7 @@ finish:
  *
  * `dialogue` must be initialised to zero.
  */
-__attribute__((nonnull(1, 2, 3, 4)))
+__attribute__((nonnull(1, 2, 3, 4, 7)))
 static int call_get_dialogue(struct call_monologue *monologues[2],
 		call_t *call,
 		const str *callid,
@@ -6650,7 +6650,7 @@ static int call_get_dialogue(struct call_monologue *monologues[2],
 		// Allow an updated/changed to-tag in answers unless the flag to
 		// suppress this feature is set. A changed to-tag will be stored
 		// as a tag alias.
-		if (!flags || flags->opmode != OP_ANSWER || flags->new_branch
+		if (flags->opmode != OP_ANSWER || flags->new_branch
 				|| (ML_ISSET(ft, FINAL_RESPONSE) && !flags->provisional))
 			ft = __monologue_create(call, callid);
 	}
