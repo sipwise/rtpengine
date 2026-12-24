@@ -123,6 +123,10 @@ static bool rtpp_dict_list_end_rewind(rtpp_pos *pos) {
 		return false;
 
 	pos->cur.len--;
+
+	if (!pos->remainder.s)
+		return true;
+
 	// remove any extra closing bracket, and return them to the remainder for
 	// the upper level function to parse
 	while (pos->cur.len && pos->cur.s[pos->cur.len - 1] == ']') {
