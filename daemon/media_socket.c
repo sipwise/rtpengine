@@ -3635,6 +3635,10 @@ static int stream_packet(struct packet_handler_ctx *phc) {
 
 	media_packet_rtp_in(phc);
 
+	// double check validity of stream, it may have been reset
+	if (!phc->mp.stream->selected_sfd || !phc->in_srtp->selected_sfd)
+		goto out;
+
 	// decrypt in place
 	// XXX check handler_ret along the paths
 	handler_ret = media_packet_decrypt(phc);
