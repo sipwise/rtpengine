@@ -1203,7 +1203,7 @@ void call_media_state_machine(struct call_media *m) {
 		call_stream_state_machine(ps);
 }
 
-bool __init_stream(struct packet_stream *ps) {
+void __init_stream(struct packet_stream *ps) {
 	struct call_media *media = ps->media;
 	call_t *call = ps->call;
 	int dtls_active = -1;
@@ -1264,13 +1264,10 @@ bool __init_stream(struct packet_stream *ps) {
 				if (dtls_verify_cert(ps)) {
 					call_stream_crypto_reset(ps);
 					dtls_shutdown(ps);
-					return false;
 				}
 			}
 		}
 	}
-
-	return true;
 }
 
 static void rtp_stats_add_pt(rtp_stats_ht dst, const struct rtp_payload_type *pt) {
