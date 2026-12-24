@@ -692,7 +692,7 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 		// first seq we can possibly recover
 		uint16_t seq_start = seq - span * entries;
 
-		while (entries) {
+		for (unsigned int q = 0; q < entries; q++) {
 			// get our entry
 			if (__get_udptl(&piece, &s)) {
 				ilog(LOG_WARN | LOG_FLAG_LIMIT,
@@ -702,17 +702,17 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 			}
 			// check each of the entries covered by `span`
 			for (int i = 0; i < span; i++) {
-				uint16_t seq_fec = seq_start + i * span;
+				uint16_t seq_fec = seq_start + i * entries;
 				// skip if we already know this packet
 				if (g_hash_table_lookup(tg->udptl_fec, GUINT_TO_POINTER(seq_fec)))
 					continue;
 
 				// can we recover it? we need all other packets from the series
 				GString *rec_s = g_string_new("");
-				int complete = 1;
+				bool complete = true;
 
 				for (int j = 0; j < span; j++) {
-					uint16_t seq_rec = seq_start + i * span;
+					uint16_t seq_rec = seq_start + j * entries;
 					if (seq_rec == seq_fec)
 						continue;
 					struct udptl_packet *recp =
@@ -721,11 +721,12 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 						ilog(LOG_WARN | LOG_FLAG_LIMIT, "Unable to recover UDPTL FEC "
 								"packet with seq %i due to missing seq %i",
 								seq_fec, seq_rec);
-						complete = 0;
+						complete = false;
 						break;
 					}
 
 					// XOR in packet
+					g_string_null_extend(rec_s, recp->s->len);
 					for (size_t k = 0; k < recp->s->len; k++)
 						rec_s->str[k] ^= recp->s->s[k];
 				}
@@ -734,6 +735,11 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 					ilog(LOG_WARN | LOG_FLAG_LIMIT, "Recovered UDPTL "
 							"packet with seq %i from FEC",
 							seq_fec);
+
+					// XOR in FEC
+					g_string_null_extend(rec_s, piece.len);
+					for (size_t k = 0; k < piece.len; k++)
+						rec_s->str[k] ^= piece.s[k];
 
 					str rec_str = STR_GS(rec_s);
 					__fec_save(tg, &rec_str, seq_fec);
@@ -750,7 +756,6 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 			}
 
 			// proceed to next entry
-			entries--;
 			seq_start++;
 		}
 	}
