@@ -75,6 +75,13 @@ union codec_format_options {
 		int fec_recv:2;
 		int fec_send:2;
 
+		// Peer DRED declarations. Zero means absent, -1 means disabled.
+		int dred_recv, dred_send;
+		int dred_recv_list:2;
+		int dred_send_list:2;
+		bool local_offer:1;
+		bool local_answer:1;
+
 		// these are parsed out but ignored
 		int cbr:2;
 		int usedtx:2;
@@ -133,6 +140,7 @@ struct rtp_payload_type {
 	rtp_pt_list *prefs_link; // link in `codec_prefs` list
 	struct rtp_codec_format format; // parsed out fmtp
 
+	unsigned int can_recover:1; // local decoder has synchronous DTX lookahead
 	unsigned int for_transcoding:1;
 	unsigned int accepted:1;
 	unsigned int removed:1;

@@ -6,6 +6,9 @@
 
 
 static void opus_init(struct rtp_payload_type *pt) {
+	// A codec specification added by the NG interface has no RTP PT yet.
+	if (pt->payload_type == -1)
+		pt->format.parsed.opus.local_offer = true;
 	if (pt->clock_rate != 48000) {
 		ilog(LOG_WARN, "Opus is only supported with a clock rate of 48 kHz");
 		pt->clock_rate = 48000;
@@ -63,6 +66,27 @@ static int opus_dred_duration(const str *val) {
 	return ms;
 }
 
+#ifdef OPUS_SET_DRED_DURATION
+static void opus_dred_option(str *key, str *val, void *p) {
+	if (!str_cmp(key, "dred_duration"))
+		*(unsigned int *) p = opus_dred_duration(val);
+}
+
+static bool opus_dred_sdp_supported(void) {
+	// libopus 1.5 uses an incompatible experimental DRED payload.
+	return opus_dred_get_size() > 0 && !g_str_has_prefix(opus_get_version_string(), "libopus 1.5");
+}
+
+// ext32-dred-duration limits what we send. The peer's sprop declaration
+// describes the opposite direction and must never limit this encoder.
+static int opus_dred_tx(const union codec_format_options *opts, int local) {
+	__auto_type f = &opts->opus;
+	if (f->dred_recv_list < 0 || (f->dred_recv && f->dred_recv < 10))
+		return 0;
+	return f->dred_recv ? MIN(local, f->dred_recv) : local;
+}
+#endif
+
 static AVFrame *opus_frame(decoder_t *dec, int samples) {
 	AVFrame *frame = av_frame_alloc();
 	frame->nb_samples = samples;
@@ -95,10 +119,23 @@ static const dtx_method_t dtx_method_opus_silence = {
 };
 
 #ifdef OPUS_SET_DRED_DURATION
-static void libopus_set_dec_opts(str *key, str *val, void *p) {
-	decoder_t *dec = p;
-	if (!str_cmp(key, "dred_duration"))
-		dec->codec_options.opus.duration = opus_dred_duration(val);
+static bool opus_dred_open(codec_options_t *opts) {
+	__auto_type d = &opts->opus;
+	int err;
+	d->decoder = opus_dred_decoder_create(&err);
+	if (d->decoder)
+		d->dred = opus_dred_alloc(&err);
+	if (d->dred)
+		return true;
+	g_clear_pointer(&d->decoder, opus_dred_decoder_destroy);
+	ilog(LOG_WARN | LOG_FLAG_LIMIT, "Cannot initialise Opus DRED: %s", opus_strerror(err));
+	return false;
+}
+
+static void opus_dred_close(codec_options_t *opts) {
+	g_clear_pointer(&opts->opus.dred, opus_dred_free);
+	g_clear_pointer(&opts->opus.decoder, opus_dred_decoder_destroy);
+	opts->opus.duration = 0;
 }
 
 static bool libopus_recover(decoder_t *dec, const struct decoder_lookahead *next, int ptime, frame_q *out) {
@@ -107,16 +144,9 @@ static bool libopus_recover(decoder_t *dec, const struct decoder_lookahead *next
 		return false;
 
 	// Allocate the per-stream models and scratch space only on the first loss.
-	if (!d->decoder) {
-		int err;
-		d->decoder = opus_dred_decoder_create(&err);
-		if (d->decoder)
-			d->dred = opus_dred_alloc(&err);
-		if (!d->dred) {
-			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Cannot initialise Opus DRED: %s", opus_strerror(err));
-			dec->recover = NULL;
-			return false;
-		}
+	if (!d->decoder && !opus_dred_open(&dec->codec_options)) {
+		dec->recover = NULL;
+		return false;
 	}
 
 	// libopus measures offsets at the decoder rate, not the RTP clock rate.
@@ -173,7 +203,7 @@ static const char *libopus_decoder_init(decoder_t *dec, const str *extra_opts) {
 	}
 
 #ifdef OPUS_SET_DRED_DURATION
-	codeclib_key_value_parse(extra_opts, libopus_set_dec_opts, dec);
+	codeclib_key_value_parse(extra_opts, opus_dred_option, &dec->codec_options.opus.duration);
 	if (dec->codec_options.opus.duration)
 		dec->recover = libopus_recover;
 #endif
@@ -183,10 +213,7 @@ static void libopus_decoder_close(decoder_t *dec) {
 #ifdef OPUS_SET_DRED_DURATION
 	__auto_type d = &dec->codec_options.opus;
 	g_clear_pointer(&d->packet, str_free);
-	if (d->dred)
-		opus_dred_free(d->dred);
-	if (d->decoder)
-		opus_dred_decoder_destroy(d->decoder);
+	opus_dred_close(&dec->codec_options);
 #endif
 	opus_decoder_destroy(dec->opus);
 }
@@ -217,7 +244,7 @@ struct libopus_encoder_options {
 	int vbr_constraint;
 	int pl;
 	int application;
-	int dred_duration;
+	unsigned int dred_duration;
 };
 static void libopus_set_enc_opts(str *key, str *val, void *p) {
 	struct libopus_encoder_options *opts = p;
@@ -268,6 +295,55 @@ static void libopus_set_enc_opts(str *key, str *val, void *p) {
 					STR_FORMAT "'", STR_FMT(key));
 	}
 }
+#ifdef OPUS_SET_DRED_DURATION
+static void opus_configure_dred(encoder_t *enc, unsigned int local) {
+	__auto_type d = &enc->codec_options.opus;
+	int ms = opus_dred_tx(&enc->format_options, local);
+	int frames = ms / 10;
+	// libopus 1.6 packs (frames + 5) / 4 blocks of 40 ms. Allow for
+	// alignment, then check the actual history before sending it.
+	__auto_type f = &enc->format_options.opus;
+	if (!opus_dred_sdp_supported()) {
+		// Retain the manual 1.5 mode only with an out-of-band peer.
+		if (f->dred_recv || f->dred_recv_list || f->dred_send || f->dred_send_list)
+			frames = 0;
+	}
+	else if (frames && (f->local_answer || f->local_offer || f->dred_recv)) {
+		frames = MIN(frames, MAX(1, 4 * ((ms + 20) / 40) - 2));
+		if (!d->dred && !opus_dred_open(&enc->codec_options))
+			frames = 0;
+	}
+	int err = opus_encoder_ctl(enc->opus, OPUS_SET_DRED_DURATION(frames));
+	if (err != OPUS_OK)
+		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Failed to set Opus DRED duration to %i ms: %s",
+				ms, opus_strerror(err));
+	if (d->dred)
+		d->duration = ms;
+}
+
+static bool opus_format_update(struct rtp_payload_type *pt, const struct rtp_payload_type *dest) {
+	__auto_type old = &pt->format.parsed.opus;
+	__auto_type next = &dest->format.parsed.opus;
+	if (!pt->codec_opts.len || (old->dred_recv == next->dred_recv && old->dred_send == next->dred_send
+			&& old->dred_recv_list == next->dred_recv_list && old->dred_send_list == next->dred_send_list))
+		return false;
+	old->dred_recv = next->dred_recv;
+	old->dred_send = next->dred_send;
+	old->dred_recv_list = next->dred_recv_list;
+	old->dred_send_list = next->dred_send_list;
+	return true;
+}
+
+static void libopus_encoder_update(encoder_t *enc, const struct rtp_payload_type *pt) {
+	unsigned int local = 0;
+	codeclib_key_value_parse(&pt->codec_opts, opus_dred_option, &local);
+	if (!local)
+		return;
+	enc->format_options = pt->format.parsed;
+	opus_configure_dred(enc, local);
+}
+#endif
+
 static const char *libopus_encoder_init(encoder_t *enc, const str *extra_opts) {
 	if (enc->requested_format.channels != 1 && enc->requested_format.channels != 2)
 		return "invalid number of channels";
@@ -288,6 +364,9 @@ static const char *libopus_encoder_init(encoder_t *enc, const str *extra_opts) {
 			return "invalid clock rate";
 	}
 
+#ifdef OPUS_SET_DRED_DURATION
+	ZERO(enc->codec_options.opus);
+#endif
 	struct libopus_encoder_options opts = { .vbr = 1, .complexity = 10, .application = OPUS_APPLICATION_VOIP };
 	codeclib_key_value_parse(extra_opts, libopus_set_enc_opts, &opts);
 
@@ -332,19 +411,18 @@ static const char *libopus_encoder_init(encoder_t *enc, const str *extra_opts) {
 
 	if (opts.dred_duration) {
 #ifdef OPUS_SET_DRED_DURATION
-		// libopus takes a count of 10 ms frames.
-		err = opus_encoder_ctl(enc->opus, OPUS_SET_DRED_DURATION(opts.dred_duration / 10));
+		opus_configure_dred(enc, opts.dred_duration);
 #else
-		err = OPUS_UNIMPLEMENTED;
+		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Opus DRED is unavailable");
 #endif
-		if (err != OPUS_OK)
-			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Failed to set Opus DRED duration to %i ms: %s",
-					opts.dred_duration, opus_strerror(err));
 	}
 
 	return NULL;
 }
 static void libopus_encoder_close(encoder_t *enc) {
+#ifdef OPUS_SET_DRED_DURATION
+	opus_dred_close(&enc->codec_options);
+#endif
 	opus_encoder_destroy(enc->opus);
 }
 #define MAX_OPUS_FRAME_SIZE 1275 /* 20 ms at 510 kbps */
@@ -359,6 +437,22 @@ static int libopus_encoder_input(encoder_t *enc, AVFrame **frame) {
 
 	int ret = opus_encode(enc->opus, (int16_t *) (*frame)->extended_data[0], (*frame)->nb_samples,
 			enc->avpkt->data, enc->avpkt->size);
+#ifdef OPUS_SET_DRED_DURATION
+	__auto_type d = &enc->codec_options.opus;
+	if (ret > 0 && d->duration) {
+		// Offsets can grow after silence. Inspect without neural synthesis.
+		// Only strip padding on our own packets, preserving Opus and FEC.
+		unsigned char *data = enc->avpkt->data;
+		int oldest = opus_dred_parse(d->decoder, d->dred, data, ret, 1040 * 8, 8000, NULL, 1);
+		if (oldest < 0 || oldest > (int) d->duration * 8) {
+			int len = opus_packet_unpad(data, ret);
+			if (len < 0)
+				ret = len;
+			else if (opus_packet_pad(data, len, ret) != OPUS_OK)
+				ret = OPUS_INTERNAL_ERROR;
+		}
+	}
+#endif
 	if (ret < 0) {
 		ilog(LOG_ERR | LOG_FLAG_LIMIT, "Error encoding Opus packet: %s", opus_strerror(ret));
 		av_packet_unref(enc->avpkt);
@@ -449,6 +543,23 @@ static void opus_select_decoder_format(decoder_t *dec, const struct rtp_codec_fo
 	if (dec->in_format.channels == 2 && dec->dest_format.channels == 1)
 		dec->in_format.channels = 1;
 }
+// Keep absent (0) distinct from an explicit zero (-1). Never let a
+// malformed or repeated declaration increase the receiver's limit.
+static int opus_dred_limit(const str *val, int prev) {
+	long n = str_to_l(val, -1);
+	if (n < 1 || n > INT_MAX || !g_ascii_isdigit(val->s[0]) || str_chr(val, '\0'))
+		return -1;
+	return prev ? MIN(prev, n) : n;
+}
+
+static int opus_dred_list(str val) {
+	str id;
+	while (str_token_sep(&id, &val, ','))
+		if (!str_cmp(&id, "32"))
+			return 1;
+	return -1;
+}
+
 static void opus_parse_format_cb(str *key, str *token, void *data) {
 	union codec_format_options *opts = data;
 	__auto_type o = &opts->opus;
@@ -467,6 +578,19 @@ static void opus_parse_format_cb(str *key, str *token, void *data) {
 		YNFLAG(CSH_LOOKUP("cbr"), cbr)
 		YNFLAG(CSH_LOOKUP("usedtx"), usedtx)
 #undef YNFLAG
+		case CSH_LOOKUP("ext32-dred-duration"):
+			o->dred_recv = opus_dred_limit(token, o->dred_recv);
+			break;
+		case CSH_LOOKUP("sprop-ext32-dred-duration"):
+			o->dred_send = opus_dred_limit(token, o->dred_send);
+			break;
+		case CSH_LOOKUP("extensions"):
+			if (o->dred_recv_list >= 0)
+				o->dred_recv_list = opus_dred_list(*token);
+			break;
+		case CSH_LOOKUP("sprop-extensions"):
+			o->dred_send_list = opus_dred_list(*token);
+			break;
 		case CSH_LOOKUP("maxplaybackrate"):
 			opts->opus.maxplaybackrate = str_to_i(token, 0);
 			break;
@@ -485,6 +609,40 @@ static bool opus_format_parse(struct rtp_codec_format *f, const str *fmtp) {
 	codeclib_key_value_parse(fmtp, opus_parse_format_cb, &f->parsed);
 	return true;
 }
+static void opus_print_extension_list(str *key, str *val, void *p) {
+	if (!str_cmp(key, "extensions") || !str_cmp(key, "sprop-extensions"))
+		g_string_append_printf(p, STR_FORMAT "=" STR_FORMAT "; ", STR_FMT(key), STR_FMT(val));
+}
+
+static void opus_print_dred(GString *s, const struct rtp_payload_type *p) {
+	__auto_type f = &p->format.parsed.opus;
+	if (f->local_offer || f->local_answer || (p->removed && p->for_transcoding)) {
+		// Generate our own declarations. Never echo the peer's limits.
+#ifdef OPUS_SET_DRED_DURATION
+		unsigned int local = 0;
+		codeclib_key_value_parse(&p->codec_opts, opus_dred_option, &local);
+		if (!local || !opus_dred_sdp_supported())
+			return;
+		int tx = f->local_answer ? opus_dred_tx(&p->format.parsed, local) : local;
+		if (p->can_recover)
+			g_string_append_printf(s, "extensions=32; ext32-dred-duration=%u; ", local);
+		if (tx)
+			g_string_append_printf(s, "sprop-extensions=32; sprop-ext32-dred-duration=%i; ", tx);
+#endif
+		return;
+	}
+
+	// Relay the endpoint's own SDP in passthrough, including other IDs
+	// in the same list. Re-read the lists from the owning PT, not a
+	// borrowed pointer into a previous offer.
+	if (f->dred_recv_list || f->dred_send_list)
+		codeclib_key_value_parse(&p->format_parameters, opus_print_extension_list, s);
+	if (f->dred_recv)
+		g_string_append_printf(s, "ext32-dred-duration=%i; ", MAX(0, f->dred_recv));
+	if (f->dred_send)
+		g_string_append_printf(s, "sprop-ext32-dred-duration=%i; ", MAX(0, f->dred_send));
+}
+
 static GString *opus_format_print(const struct rtp_payload_type *p) {
 	if (!p->format.fmtp_parsed)
 		return NULL;
@@ -511,6 +669,8 @@ static GString *opus_format_print(const struct rtp_payload_type *p) {
 	if (f->minptime)
 		g_string_append_printf(s, "minptime=%i; ", f->minptime);
 
+	opus_print_dred(s, p);
+
 	if (s->len != 0)
 		g_string_truncate(s, s->len - 2);
 
@@ -521,6 +681,8 @@ static void opus_format_answer(struct rtp_payload_type *p, const struct rtp_payl
 		return;
 
 	__auto_type f = &p->format.parsed.opus;
+
+	f->local_answer = true;
 
 	// swap send/recv
 
@@ -557,6 +719,10 @@ static const codec_type_t codec_type_libopus = {
 	.decoder_input = libopus_decoder_input,
 	.decoder_close = libopus_decoder_close,
 	.encoder_init = libopus_encoder_init,
+#ifdef OPUS_SET_DRED_DURATION
+	.format_update = opus_format_update,
+	.encoder_update = libopus_encoder_update,
+#endif
 	.encoder_input = libopus_encoder_input,
 	.encoder_close = libopus_encoder_close,
 };

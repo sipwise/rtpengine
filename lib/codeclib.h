@@ -140,6 +140,9 @@ struct codec_type_s {
 	void (*decoder_close)(decoder_t *);
 
 	const char *(*encoder_init)(encoder_t *, const str *);
+	// Apply changes to a compatible negotiated format without resetting RTP.
+	bool (*format_update)(struct rtp_payload_type *, const struct rtp_payload_type *);
+	void (*encoder_update)(encoder_t *, const struct rtp_payload_type *);
 	int (*encoder_input)(encoder_t *, AVFrame **);
 	void (*encoder_got_packet)(encoder_t *);
 	void (*encoder_close)(encoder_t *);

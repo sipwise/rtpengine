@@ -783,6 +783,28 @@ static void __reset_sequencer(void *p, void *dummy) {
 	s->media_cache = NULL;
 	s->sequencer_cache = NULL;
 }
+static void __update_encoder(void *p, void *arg) {
+	struct codec_ssrc_handler *ch = p;
+	if (ch->encoder && ch->encoder->def->codec_type->encoder_update)
+		ch->encoder->def->codec_type->encoder_update(ch->encoder, arg);
+}
+
+// Called under the call write lock. Keep the encoder and RTP clock across
+// a re-offer, including the pre-created SSRC and any future SSRCs.
+void codec_handler_update_fmtp(struct codec_handler *h, const rtp_payload_type *dest) {
+	if (!h || !dest->codec_def || dest->codec_def != h->dest_pt.codec_def)
+		return;
+	const codec_type_t *type = dest->codec_def->codec_type;
+	rtp_payload_type *pt = &h->dest_pt;
+	if (!type || !type->format_update || !type->format_update(pt, dest))
+		return;
+
+	if (h->ssrc_handler)
+		__update_encoder(h->ssrc_handler, pt);
+	else
+		ssrc_hash_foreach(&h->ssrc_hash, __update_encoder, pt);
+}
+
 static bool __make_transcoder_full(struct codec_handler *handler, rtp_payload_type *dest,
 		GHashTable *output_transcoders, int dtmf_payload_type, bool pcm_dtmf_detect,
 		int cn_payload_type, int (*packet_decoded)(decoder_t *, AVFrame *, void *, void *),
@@ -818,6 +840,7 @@ static bool __make_transcoder_full(struct codec_handler *handler, rtp_payload_ty
 			STR_FMT0(&dest->format_parameters),
 			dest->payload_type);
 
+	codec_handler_update_fmtp(handler, dest);
 	goto no_handler_reset;
 
 reset:
@@ -3068,6 +3091,8 @@ void codec_init_payload_type(rtp_payload_type *pt, enum media_type type) {
 		if (!pt->format_parameters.s && def->default_fmtp)
 			pt->format_parameters = STR(def->default_fmtp);
 
+		pt->can_recover = rtpe_config.dtx_delay_us && !rtpe_config.codec_num_threads
+			&& !rtpe_config.dtx_cn_params.len;
 		codec_parse_fmtp(def, &pt->format, &pt->format_parameters, NULL);
 
 		if (def->init)

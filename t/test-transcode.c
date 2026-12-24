@@ -475,6 +475,97 @@ static void test_opus_dred_encoder(str spec, int expected_frames) {
 	encoder_free(enc);
 }
 
+static rtp_payload_type opus_peer(str fmtp) {
+	rtp_payload_type pt = { .payload_type = 111, .channels = 2, .format_parameters = fmtp,
+		.codec_def = codec_find(&STR_CONST("opus"), MT_AUDIO) };
+	bool ok = codec_parse_fmtp(pt.codec_def, &pt.format, &fmtp, NULL);
+	assert(ok);
+	return pt;
+}
+
+static void test_opus_dred_sdp(void) {
+	rtp_payload_type pt = opus_peer(STR_CONST("useinbandfec=1; extensions=3,32; sprop-extensions=32; "
+				"ext32-dred-duration=80; sprop-ext32-dred-duration=40"));
+	codec_def_t *def = pt.codec_def;
+	g_autoptr(GString) relay = def->format_print(&pt);
+	assert(!strcmp(relay->str, pt.format_parameters.s));
+
+	// An offer cannot turn on DRED on an unconfigured transcoder.
+	rtp_payload_type src = { .channels = 1 };
+	def->format_answer(&pt, &src);
+	g_autoptr(GString) off = def->format_print(&pt);
+	assert(!strstr(off->str, "dred") && !strstr(off->str, "extensions"));
+
+	pt.codec_opts = STR_CONST("packet_loss=25;dred_duration=200");
+	pt.can_recover = true;
+	g_autoptr(GString) answer = def->format_print(&pt);
+#ifdef OPUS_SET_DRED_DURATION
+	if (opus_dred_get_size() && !g_str_has_prefix(opus_get_version_string(), "libopus 1.5")) {
+		assert(strstr(answer->str, "extensions=32; ext32-dred-duration=200"));
+		assert(strstr(answer->str, "sprop-extensions=32; sprop-ext32-dred-duration=80"));
+		pt.can_recover = false;
+		g_autoptr(GString) tx = def->format_print(&pt);
+		assert(!strstr(tx->str, "ext32-dred-duration=200"));
+		assert(strstr(tx->str, "sprop-ext32-dred-duration=80"));
+		return;
+	}
+#endif
+	assert(!strstr(answer->str, "dred") && !strstr(answer->str, "extensions"));
+}
+
+#ifdef OPUS_SET_DRED_DURATION
+static void test_opus_dred_limits(void) {
+	if (!opus_dred_get_size() || g_str_has_prefix(opus_get_version_string(), "libopus 1.5"))
+		return;
+	rtp_payload_type pt = opus_peer(STR_CONST(""));
+	pt.codec_opts = STR_CONST("packet_loss=25;dred_duration=200");
+	rtp_payload_type src = { .channels = 1 };
+	pt.codec_def->format_answer(&pt, &src);
+	encoder_t *enc = new_opus_encoder(STR_CONST("opus/48000/2/64000/20//packet_loss=25;dred_duration=200"), 8000);
+	const codec_type_t *type = pt.codec_def->codec_type;
+	uint32_t seed = 42;
+	// Reuse one encoder. The actual history, including any DRED offset,
+	// must be within the limit, even across a pause in the input.
+	const struct { str fmtp; int limit; } cases[] = {
+		{ STR_CONST("ext32-dred-duration=200;sprop-ext32-dred-duration=40"), 200 },
+		{ STR_CONST("ext32-dred-duration=40;ext32-dred-duration=200"), 40 },
+		{ STR_CONST("ext32-dred-duration=0"), 0 },
+		{ STR_CONST("extensions=3,32;ext32-dred-duration=85"), 85 },
+		{ STR_CONST("extensions=3,4;ext32-dred-duration=200"), 0 },
+		{ STR_CONST("ext32-dred-duration=4294967376"), 0 },
+		{ STR_CONST("ext32-dred-duration=80ms"), 0 },
+		{ STR_CONST("ext32-dred-duration=10"), 10 },
+		{ STR_CONST("sprop-ext32-dred-duration=40"), 200 },
+	};
+	for (unsigned int i = 0; i < G_N_ELEMENTS(cases); i++) {
+		rtp_payload_type next = opus_peer(cases[i].fmtp);
+		if (type->format_update(&pt, &next))
+			type->encoder_update(enc, &pt);
+		bool sent = false;
+		for (unsigned int k = 0; k < 48; k++) {
+			AVFrame *frame = enc->frame;
+			opus_int16 *pcm = (opus_int16 *) frame->data[0];
+			for (int j = 0; j < frame->nb_samples; j++) {
+				seed = seed * 1664525u + 1013904223u;
+				pcm[j] = k >= 16 && k < 32 ? 0 : (int) (seed >> 17) - 16384;
+			}
+			int ret = type->encoder_input(enc, &frame);
+			assert(ret == 0);
+			AVPacket *pkt = enc->avpkt;
+			assert(opus_packet_get_nb_samples(pkt->data, pkt->size, 8000) == 160);
+			__auto_type d = &enc->codec_options.opus;
+			int age = opus_dred_parse(d->decoder, d->dred, pkt->data, pkt->size, 8320, 8000, NULL, 1);
+			assert(age >= 0 && age <= cases[i].limit * 8);
+			sent |= age > 0;
+			av_packet_unref(pkt);
+		}
+		if (cases[i].limit >= 80)
+			assert(sent);
+	}
+	encoder_free(enc);
+}
+#endif
+
 static int check_opus_frame(decoder_t *dec, AVFrame *frame, void *u1, void *u2) {
 	int *count = u1;
 	bool *silent = u2;
@@ -618,9 +709,11 @@ int main(void) {
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10ms"), 0);
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10\0ms"), 0);
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=4294967396"), 0);
+	test_opus_dred_sdp();
 	test_opus_silence_dtx(NULL);
 	test_opus_silence_dtx(&STR_CONST("dred_duration=200"));
 #ifdef OPUS_SET_DRED_DURATION
+	test_opus_dred_limits();
 	test_opus_dred_decoder();
 #endif
 

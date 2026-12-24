@@ -1686,10 +1686,13 @@ The following keys are understood:
 	Recovery requires a nonzero `--dtx-delay` and synchronous transcoding.
 	See [Opus packet loss recovery](transcoding.md#opus-packet-loss-recovery).
 
-	This local option does not negotiate DRED via SDP. Enable it only for a
-	compatible receiver. It requires a DRED-enabled libopus build. An invalid
-	duration or an unsupported encoder control logs a warning and leaves DRED
-	disabled. Passthrough streams are unaffected.
+	With a DRED-enabled libopus 1.6 build, this option also enables
+	[Opus DRED signalling](transcoding.md#opus-dred-signalling) on the
+	transcoded leg. A peer can lower the transmit limit with
+	`ext32-dred-duration` in an offer, answer or re-offer. A missing limit
+	keeps the configured value for peers configured out of band. Remote
+	SDP alone cannot enable the local codec option. An invalid local value
+	or unsupported encoder control leaves DRED disabled.
 
 	If a literal `=` cannot be used due to parsing constraints (i.e. being wrongly
 	interpreted as a key-value pair), it can be escaped by using two dashes instead,

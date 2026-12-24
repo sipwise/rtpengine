@@ -81,6 +81,51 @@ Configured comfort noise (`--dtx-cn-params`) still takes precedence over silence
 No additional buffering is introduced. Passthrough streams, asynchronous
 decoding and external codec chains do not use this recovery path.
 
+### Opus DRED signalling
+
+With `dred_duration` enabled, the native Opus transcoder uses the optional
+SDP parameters from [Opus DRED, draft 07, section 5](https://datatracker.ietf.org/doc/html/draft-ietf-mlcodec-opus-dred-07#section-5)
+and [Opus extensions, draft 07, section 3](https://datatracker.ietf.org/doc/draft-ietf-mlcodec-opus-extension/07/).
+For an Opus endpoint originating the offer, apply the local policy to the
+offered codec with `set` when adding PCMA.
+
+```json
+{"codec":{"transcode":["PCMA"],"set":["opus/48000/2/64000/20//packet_loss=25;dred_duration=200"]}}
+```
+
+For example, the Opus peer may send the following format parameters.
+
+```sdp
+a=fmtp:111 extensions=32;ext32-dred-duration=80;sprop-extensions=32;sprop-ext32-dred-duration=200
+```
+
+* The peer's `ext32-dred-duration` limits the history sent **to** that
+  peer to 80 ms. The local encoder uses the lower of this limit and its
+  configured 200 ms. A re-offer can change this limit on the same payload
+  type without resetting the RTP clock.
+* The peer's `sprop-ext32-dred-duration` describes what it may send **to
+  rtpengine**. The local recovery window remains 200 ms. The generated
+  answer can therefore advertise 200 ms for reception and 80 ms for
+  transmission. Receive support is advertised only with synchronous
+  DTX lookahead and no configured DTX comfort noise.
+* A zero, malformed or sub-10 ms receive limit disables sending DRED.
+  Repeated limits use the smallest value. A receiver extension list that
+  excludes ID 32 also disables sending it. If both declarations are absent,
+  the explicit local setting still applies for out-of-band deployments.
+  Only enable it for known compatible peers.
+
+The encoder stores redundancy in blocks. The actual history may be shorter
+than the signalled maximum. After encoding, rtpengine checks the oldest
+sample offset without synthesising audio. If it exceeds the limit, the
+packet is sent with plain padding, preserving the primary audio and in-band
+FEC. A 40 ms maximum can leave less than one complete 20 ms frame.
+
+The draft uses ID 32 in the SDP names. Libopus 1.6.1 uses temporary
+extension ID 126 with experimental version 12 inside Opus packets.
+Libopus 1.5 uses a different model and does not advertise these capabilities.
+Opus passthrough forwards the endpoints' DRED parameters and leaves the
+encoded media untouched. The endpoints enforce their own limits in this case.
+
 ## G.729 support
 
 As *ffmpeg* does not currently provide an encoder for G.729, transcoding support for it is available
