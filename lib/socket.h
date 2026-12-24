@@ -355,7 +355,10 @@ INLINE bool ipv46_any_convert(endpoint_t *ep) {
 	return true;
 }
 // needs a writeable str
+__attribute__((nonnull(1)))
 INLINE bool endpoint_parse_any_str(endpoint_t *d, str *s) {
+	if (!s->len)
+		return false;
 	char tmp = s->s[s->len];
 	s->s[s->len] = '\0';
 	bool ret = endpoint_parse_any(d, s->s);
