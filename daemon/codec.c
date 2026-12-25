@@ -3907,16 +3907,16 @@ static bool (*__dtx_handle_drift)(struct dtx_buffer *dtxb, unsigned long ts,
 
 // Check the fixed-ptime progression from the last real media packet. The
 // sequence and timestamp differences are modulo their respective RTP widths.
-static bool dtx_contiguous_clock(const struct transcode_packet *pkt, const struct rtp_header *prev,
+static uint32_t dtx_clock_gap(const struct transcode_packet *pkt, const struct rtp_header *prev,
 		int tspp)
 {
 	if (!prev || tspp <= 0 || pkt->p.marker || pkt->rtp.ssrc != prev->ssrc
 			|| (prev->m_pt & 0x7f) != (pkt->rtp.m_pt & 0x7f))
-		return false;
+		return 0;
 
 	uint16_t steps = pkt->p.seq - ntohs(prev->seq_num);
 	uint32_t gap = pkt->ts - ntohl(prev->timestamp);
-	return steps && gap == (uint64_t) steps * tspp;
+	return gap == (uint64_t) steps * tspp ? gap : 0;
 }
 
 // Inspect only the next queued packet. Never delay playout to wait for redundancy.
@@ -3934,10 +3934,7 @@ static void dtx_lookahead(struct decoder_lookahead *next, struct dtx_buffer *dtx
 		return;
 
 	const struct transcode_packet *pkt = head->packet;
-	if (!dtx_contiguous_clock(pkt, prev, dtxb->tspp))
-		return;
-
-	uint32_t gap = pkt->ts - ntohl(prev->timestamp);
+	uint32_t gap = dtx_clock_gap(pkt, prev, dtxb->tspp);
 	uint32_t ahead = pkt->ts - ts;
 	if (!ahead || ahead >= gap || ahead % dtxb->tspp)
 		return;
@@ -3972,18 +3969,13 @@ static void __dtx_send_later(struct codec_timer *ct) {
 		// do we have a packet?
 		dtxp = t_queue_peek_head(&dtxb->packets);
 		if (dtxp) {
-			// inspect head packet and check TS, see if it's ready to be decoded
-			ts = dtxp->packet ? dtxp->packet->ts : dtxb->head_ts;
-			ts_diff = ts - dtxb->head_ts;
-			int64_t ts_diff_us = ts_diff * 1000000LL / dtxb->clockrate;
-
 			// A packet arriving just after its DTX replacement has the
 			// current head timestamp, but is newer than the last real
 			// packet. Drop it before drift correction can play it twice.
 			bool already_played = dtxb->head_filled && dtxp->packet
-					&& (uint32_t) ts == (uint32_t) dtxb->head_ts
-				&& dtxp->decoder_handler == dtxb->csh && dtxp->dtx_func == __rtp_decode
-				&& dtx_contiguous_clock(dtxp->packet, dtxb->last_mp.rtp, dtxb->tspp);
+					&& (uint32_t) dtxp->packet->ts == (uint32_t) dtxb->head_ts
+					&& dtxp->decoder_handler == dtxb->csh && dtxp->dtx_func == __rtp_decode
+					&& dtx_clock_gap(dtxp->packet, dtxb->last_mp.rtp, dtxb->tspp);
 
 			if (already_played) {
 				t_queue_pop_head(&dtxb->packets);
@@ -3999,6 +3991,12 @@ static void __dtx_send_later(struct codec_timer *ct) {
 				}
 				continue;
 			}
+
+			// inspect head packet and check TS, see if it's ready to be decoded
+			ts = dtxp->packet ? dtxp->packet->ts : dtxb->head_ts;
+			ts_diff = ts - dtxb->head_ts;
+			int64_t ts_diff_us = ts_diff * 1000000LL / dtxb->clockrate;
+
 			if (!dtxb->head_ts)
 				; // first packet
 			else if (ts_diff_us < -100000 || dtxb->discard_old_count > 3)
@@ -4218,9 +4216,8 @@ static void __dtx_send_later(struct codec_timer *ct) {
 
 			ret = decoder_dtx(ch->decoder, ts, ptime, next.payload ? &next : NULL,
 					ch->handler->packet_decoded, ch, &mp_copy);
-			if (next.payload)
-				str_free(next.payload);
-			filled = !ret && ch->decoder->dtx.discard_late;
+			str_free(next.payload);
+			filled = !ret && (next.recovered || ch->decoder->dtx.discard_late);
 			if (ret)
 				ilogs(dtx, LOG_WARN | LOG_FLAG_LIMIT,
 						"Decoder error handling DTX/lost packet");

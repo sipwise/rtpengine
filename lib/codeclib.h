@@ -324,8 +324,9 @@ struct dtx_method_s {
 
 // A later packet already queued when the current frame is due.
 struct decoder_lookahead {
-	str *payload;
+	str *payload; // owned copy, may be stolen by recover()
 	unsigned int offset_ms;
+	bool recovered; // true even if comfort noise is the configured fallback
 };
 
 struct decoder_s {
@@ -334,7 +335,7 @@ struct decoder_s {
 	codec_options_t codec_options;
 	union codec_format_options format_options;
 	dtx_method_t dtx;
-	bool (*recover)(decoder_t *, const struct decoder_lookahead *, int ptime, frame_q *);
+	bool (*recover)(decoder_t *, struct decoder_lookahead *, int ptime, frame_q *);
 
 	format_t in_format,
 		 dec_out_format,
@@ -506,7 +507,7 @@ int decoder_input_data_ptime(decoder_t *dec, const str *data, unsigned long ts, 
 gboolean decoder_has_dtx(decoder_t *);
 int decoder_switch_dtx(decoder_t *dec, enum dtx_method);
 int decoder_set_cn_dtx(decoder_t *dec, const str *);
-int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime, const struct decoder_lookahead *next,
+int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime, struct decoder_lookahead *next,
 		int (*callback)(decoder_t *, AVFrame *, void *u1, void *u2), void *u1, void *u2);
 
 
