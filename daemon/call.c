@@ -5384,13 +5384,15 @@ static void __call_cleanup(call_t *c) {
 // rtpe_callhash_lock must be held
 // returns true if call ID was removed
 static bool __remove_call_id_from_hash(str *callid, call_t *c) {
+	str *id_ht;
 	call_t *call_ht = NULL;
-	t_hash_table_steal_extended(rtpe_callhash, callid, NULL, &call_ht);
+	t_hash_table_steal_extended(rtpe_callhash, callid, &id_ht, &call_ht);
 	if (!call_ht)
 		return false;
 	if (call_ht == c)
 		return true;
-	t_hash_table_insert(rtpe_callhash, &call_ht->callid, call_ht);
+	// already deleted and replaced by a different call: return it to the table
+	t_hash_table_insert(rtpe_callhash, id_ht, call_ht);
 	return false;
 }
 
@@ -5776,6 +5778,18 @@ static call_t *call_create(const str *callid) {
 	return c;
 }
 
+// hash is locked in R. returns false with the hash unlocked if the call was busy and must be looked up again
+static bool call_lock_hashed(call_t *c) {
+	obj_hold(c);
+	if (!rwlock_trylock_w(&c->master_lock))
+		return true;
+
+	rwlock_unlock_r(&rtpe_callhash_lock);
+	rwlock_lock_w(&c->master_lock);
+	call_unlock_release(c);
+	return false;
+}
+
 /* returns call with master_lock held in W */
 call_t *call_get_or_create(const str *callid, bool exclusive) {
 	call_t *c;
@@ -5833,10 +5847,8 @@ restart:
 	else {
 		if (exclusive)
 			c = NULL;
-		else {
-			obj_hold(c);
-			rwlock_lock_w(&c->master_lock);
-		}
+		else if (!call_lock_hashed(c))
+			goto restart;
 		rwlock_unlock_r(&rtpe_callhash_lock);
 	}
 
@@ -5857,6 +5869,7 @@ restart:
 call_t *call_get(const str *callid) {
 	call_t *ret;
 
+restart:
 	rwlock_lock_r(&rtpe_callhash_lock);
 	ret = t_hash_table_lookup(rtpe_callhash, callid);
 	if (!ret) {
@@ -5864,8 +5877,8 @@ call_t *call_get(const str *callid) {
 		return NULL;
 	}
 
-	rwlock_lock_w(&ret->master_lock);
-	obj_hold(ret);
+	if (!call_lock_hashed(ret))
+		goto restart;
 	rwlock_unlock_r(&rtpe_callhash_lock);
 
 	log_info_call(ret);
@@ -6045,23 +6058,12 @@ static bool call_merge(call_t *call, call_t *call2) {
 
 	for (auto_iter(l, call->callid_aliases.head); l; l = l->next) {
 		str *old_id = l->data;
-		str *id_ht;
-		call_t *call_ht;
-		t_hash_table_steal_extended(rtpe_callhash, old_id, &id_ht, &call_ht);
-		if (call_ht) {
-			if (call_ht != call2) {
-				// already deleted and replace by a different call
-				// (or possibly it's "call")
-				// either way, return it to the table
-				t_hash_table_insert(rtpe_callhash, id_ht, call_ht);
-			}
-			else {
-				// insert a new reference under the old call ID
-				t_hash_table_insert(rtpe_callhash, old_id, obj_get(call));
-				RTPE_GAUGE_DEC(total_sessions);
-				t_queue_push_tail(&ht_calls, call_ht);
-			}
-		} // else: already deleted
+		if (!__remove_call_id_from_hash(old_id, call2))
+			continue;
+		// insert a new reference under the old call ID
+		t_hash_table_insert(rtpe_callhash, old_id, obj_get(call));
+		RTPE_GAUGE_DEC(total_sessions);
+		t_queue_push_tail(&ht_calls, call2);
 	}
 
 	rwlock_unlock_w(&rtpe_callhash_lock);
@@ -6069,12 +6071,11 @@ static bool call_merge(call_t *call, call_t *call2) {
 	while (ht_calls.length)
 		obj_put(t_queue_pop_head(&ht_calls));
 
-	__call_iterator_remove(call2);
 	mqtt_timer_stop(&call2->mqtt_timer);
 	__call_cleanup(call2);
 
+	t_queue_push_tail(&call->merged, call2); // hand over reference
 	rwlock_unlock_w(&call2->master_lock);
-	obj_release(call2);
 
 	call_memory_arena_set(call);
 
@@ -7129,15 +7130,29 @@ bool monologue_call_create_answer(struct call_monologue *ml, sdp_ng_flags *flags
 }
 
 
-void call_unlock_release(call_t *c) {
+// removes merged calls from the iterators, which lock a call with its iterator entry locked
+void call_unlock(call_t *c) {
+	call_q merged = TYPED_GQUEUE_INIT;
+	t_queue_move(&merged, &c->merged);
 	rwlock_unlock_w(&c->master_lock);
+
+	while (merged.length) {
+		__auto_type call = t_queue_pop_head(&merged);
+		__call_iterator_remove(call);
+		obj_put(call);
+	}
+}
+
+void call_unlock_release(call_t *c) {
+	call_unlock(c);
 	obj_put(c);
 }
 
 
 void call_q_unlock_release(call_q *calls) {
+	// from the tail: calls may have been merged into the first one
 	while (calls->length) {
-		__auto_type call = t_queue_pop_head(calls);
+		__auto_type call = t_queue_pop_tail(calls);
 		if (!call)
 			continue;
 		call_unlock_release(call);
