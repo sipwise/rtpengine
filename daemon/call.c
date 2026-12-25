@@ -2624,7 +2624,7 @@ static void media_set_protocol(struct call_media *media, struct call_media *othe
 
 __attribute__((nonnull(1, 2, 3, 4)))
 static void codecs_offer(struct call_media *receiver, struct call_media *sender,
-		struct stream_params *sp, sdp_ng_flags *flags)
+		struct stream_params *sp, sdp_ng_flags *flags, bool preserve_dtx)
 {
 	ilogs(codec, LOG_DEBUG, "Updating codecs for offerer " STR_FORMAT " #%u",
 			STR_FMT(&sender->monologue->tag),
@@ -2680,7 +2680,7 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 	codec_tracker_update(&receiver->codecs, &sp->codecs, true);
 
 	// set up handlers
-	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
+	codec_handlers_update(receiver, sender, .preserve_dtx = preserve_dtx, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!(flags->allow_asymmetric_codecs));
 
 	// updating the handlers may have removed some codecs, so run update the supp codecs again
@@ -2688,7 +2688,7 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 
 	// finally set up handlers again based on final results
 
-	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp, 
+	codec_handlers_update(receiver, sender, .preserve_dtx = preserve_dtx, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!(flags->allow_asymmetric_codecs),
 			.reset_transcoding = true);
 
@@ -2702,7 +2702,7 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 
 __attribute__((nonnull(1, 2, 3, 4)))
 static void codecs_answer(struct call_media *receiver, struct call_media *sender,
-		struct stream_params *sp, sdp_ng_flags *flags)
+		struct stream_params *sp, sdp_ng_flags *flags, bool preserve_dtx)
 {
 	ilogs(codec, LOG_DEBUG, "Updating codecs for answerer " STR_FORMAT " #%u",
 			STR_FMT(&sender->monologue->tag),
@@ -2738,7 +2738,8 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 	// update callee side codec handlers again (second pass after the offer) as we
 	// might need to update some handlers, e.g. when supplemental codecs have been
 	// rejected
-	codec_handlers_update(sender, receiver, .allow_asymmetric = !!flags->allow_asymmetric_codecs);
+	codec_handlers_update(sender, receiver, .preserve_dtx = preserve_dtx,
+			.allow_asymmetric = !!flags->allow_asymmetric_codecs);
 
 	// finally set up our caller side codecs
 	ilogs(codec, LOG_DEBUG, "Codec answer for " STR_FORMAT " #%u",
@@ -2748,7 +2749,7 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs);
 
 	// set up handlers
-	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
+	codec_handlers_update(receiver, sender, .preserve_dtx = preserve_dtx, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
 			.offered_dtmf = true);
 
@@ -2758,11 +2759,11 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 
 	// finally set up handlers again based on final results
 
-	codec_handlers_update(receiver, sender, .flags = flags, .sp = sp,
+	codec_handlers_update(receiver, sender, .preserve_dtx = preserve_dtx, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
 			.reset_transcoding = true,
 			.offered_dtmf = true);
-	codec_handlers_update(sender, receiver,
+	codec_handlers_update(sender, receiver, .preserve_dtx = preserve_dtx,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs,
 			.reset_transcoding = true);
 
@@ -2775,10 +2776,11 @@ void codecs_offer_answer(struct call_media *receiver, struct call_media *sender,
 		struct stream_params *sp,
 		sdp_ng_flags *flags)
 {
+	bool preserve_dtx = SP_ISSET(sp, DTX_REFRESH);
 	if (flags->opmode != OP_ANSWER)
-		codecs_offer(receiver, sender, sp, flags);
+		codecs_offer(receiver, sender, sp, flags, preserve_dtx);
 	else
-		codecs_answer(receiver, sender, sp, flags);
+		codecs_answer(receiver, sender, sp, flags, preserve_dtx);
 }
 
 __attribute__((nonnull(1)))
@@ -4018,6 +4020,44 @@ static void monologue_reject_unanswered_medias(struct call_monologue *sender_ml,
 	}
 }
 
+// Queued media includes a snapshot of the sink. Only retain it on an
+// established, bidirectional plain RTP route with unchanged packetisation.
+static bool dtx_refresh_media(const struct call_media *m, const str *direction) {
+	return m->type_id == MT_AUDIO && proto_is(m->protocol, PROTO_RTP_AVP)
+		&& MEDIA_ISSET(m, INITIALIZED) && MEDIA_ARESET2(m, SEND, RECV)
+		&& !MEDIA_ISSET2(m, ICE, DTLS) && !MEDIA_ISSET2(m, SDES, AUDIO_PLAYER)
+		&& !MEDIA_ISSET2(m, FAKE_SENDRECV, BLOCK_EGRESS) && !MEDIA_ISSET2(m, PTIME_OVERRIDE, UNIDIRECTIONAL)
+		&& !MEDIA_ISSET2(m, ECHO, BLACKHOLE) && !m->bundle && !m->extmap.length
+		&& !m->buffer_delay && !m->sp.sdes_params.length
+		&& m->sp.protocol == m->protocol && !SP_ISSET(&m->sp, ICE)
+		&& m->logical_intf && m->logical_intf->preferred_family == m->desired_family
+		&& (!direction->s || !str_cmp_str(&m->logical_intf->name, direction));
+}
+
+// Check the old route before applying the new SDP. For an answer the
+// corresponding offer must also have qualified.
+static bool dtx_refresh_route(const struct call_media *sender, const struct call_media *receiver,
+		const struct stream_params *sp, const sdp_ng_flags *flags)
+{
+	const struct stream_params *prev = &sender->sp;
+	return rtpe_config.dtx_delay_us && (flags->opmode == OP_OFFER ||
+				(flags->opmode == OP_ANSWER && SP_ISSET(&receiver->sp, DTX_REFRESH)))
+		&& dtx_refresh_media(sender, &sp->direction[0]) && dtx_refresh_media(receiver, &sp->direction[1])
+		&& SP_ISSET(sp, SEND) && SP_ISSET(sp, RECV) && !SP_ISSET(sp, ICE)
+		&& sp->rtp_endpoint.port && !is_addr_unspecified(&sp->rtp_endpoint.address)
+		&& endpoint_eq(&prev->rtp_endpoint, &sp->rtp_endpoint)
+		&& prev->protocol == sp->protocol && !sp->sdes_params.length
+		&& prev->num_ports == sp->num_ports && SP_ISSET(prev, RTCP_MUX) == SP_ISSET(sp, RTCP_MUX)
+		&& prev->ptime == sp->ptime && prev->maxptime == sp->maxptime
+		&& !flags->ptime && !flags->rev_ptime && !flags->reset && !flags->new_branch
+		&& (!flags->local_ports || !flags->local_ports->len)
+		&& (!flags->from_local_ports || !flags->from_local_ports->len)
+		&& (flags->ice_option == ICE_DEFAULT || flags->ice_option == ICE_REMOVE)
+		&& !flags->bundle_offer && !flags->bundle_require && !flags->bundle_accept
+		&& !flags->rtcp_mux_offer && !flags->rtcp_mux_require && !flags->rtcp_mux_demux
+		&& !flags->rtcp_mux_accept && !flags->rtcp_mux_reject;
+}
+
 /* called with call->master_lock held in W */
 int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *streams,
 		sdp_ng_flags *flags)
@@ -4129,6 +4169,8 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 
 		ms->attrs.transcoding = false;
 
+		bool refresh = dtx_refresh_route(sender_media, receiver_media, sp, flags);
+
 		media_init_from_flags(sender_media, flags);
 		media_init_from_flags(receiver_media, flags);
 		media_set_audio_player(sender_media, flags);
@@ -4165,6 +4207,9 @@ int monologue_offer_answer(struct call_monologue *monologues[2], sdp_streams_q *
 			receiver_media->media_rec_slot = flags->media_rec_slot_answer;
 		}
 
+		if (refresh && dtx_refresh_media(sender_media, &sp->direction[0])
+				&& dtx_refresh_media(receiver_media, &sp->direction[1]))
+			SP_SET(sp, DTX_REFRESH);
 		codecs_offer_answer(receiver_media, sender_media, sp, flags);
 
 		/* send and recv are from our POV */

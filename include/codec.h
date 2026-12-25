@@ -240,6 +240,7 @@ struct chu_args {
 	supp_ht supp_sinks;
 	bool allow_asymmetric;
 	bool reset_transcoding;
+	bool preserve_dtx; // compatible refresh of an active offer/answer stream
 	// answer: also handle DTMF at the offered payload types the answer changed
 	bool offered_dtmf;
 	// when false (default if not passed) the delay buffer is flushed as normal

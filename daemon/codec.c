@@ -131,6 +131,7 @@ struct dtx_buffer {
 	struct media_packet last_mp;
 	unsigned long head_ts;
 	uint32_t ssrc;
+	bool have_head_ts; // zero is a valid RTP timestamp
 	int64_t start_us;
 	unsigned int discard_old_count;
 };
@@ -318,7 +319,7 @@ static codec_handler_func handler_func_blackhole;
 static struct ssrc_entry *__ssrc_handler_transcode_new(void *p);
 static struct ssrc_entry *__ssrc_handler_decode_new(void *p);
 static struct ssrc_entry *__ssrc_handler_new(void *p);
-static void __ssrc_handler_stop(void *p, void *dummy);
+static void __ssrc_handler_stop(void *p, void *arg);
 static void __free_ssrc_handler(struct codec_ssrc_handler *);
 static struct codec_handler *__get_pt_handler(struct call_media *receiver, rtp_payload_type *pt,
 		struct call_media *sink);
@@ -346,6 +347,7 @@ static struct codec_handler *__input_handler(struct codec_handler *h, struct med
 
 static void __delay_frame_process(struct delay_buffer *, struct delay_frame *dframe);
 static void __dtx_restart(struct codec_handler *h);
+static void __codec_handlers_stop(codec_handlers_q *, struct call_media *, bool, bool);
 static void __delay_buffer_setup(struct delay_buffer **dbufp,
 		struct codec_handler *h, call_t *call, unsigned int delay);
 static void __delay_buffer_shutdown(struct delay_buffer *dbuf, bool);
@@ -873,7 +875,6 @@ reset:
 
 no_handler_reset:
 	__delay_buffer_setup(&handler->delay_buffer, handler, handler->media->call, handler->media->buffer_delay);
-	__dtx_restart(handler);
 
 	// double-check transform handler in case this comes after a no-op reset (shutdown + no_handler_reset)
 	__make_transform_handler(handler);
@@ -892,6 +893,7 @@ no_handler_reset:
 			g_hash_table_insert(output_transcoders, GINT_TO_POINTER(dest->payload_type), handler);
 		handler->output_handler = handler; // make sure we don't have a stale pointer
 	}
+	__dtx_restart(handler);
 
 	return true;
 }
@@ -1860,11 +1862,6 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 	__generator_stop(source);
 	__generator_stop(sink);
 
-	// clear_delay_buffer is enabled by play-media to ensure media packets don't get scheduled
-	// alongside the delay buffer packets resulting in choppy audio
-	codec_handlers_stop(&source->codec_handlers_store, sink, a.clear_delay_buffer);
-	// XXX this can cause unnecessary shutdown/resets of codec handlers
-
 	source->rtcp_handler = NULL;
 	source->dtmf_count = 0;
 
@@ -1879,6 +1876,10 @@ void __codec_handlers_update(struct call_media *source, struct call_media *sink,
 
 	// then do the same with what we can receive
 	check_codec_list(&c.supplemental_srcs, NULL, source);
+
+	// Compare packet times after check_codec_list has applied the defaults.
+	__codec_handlers_stop(&source->codec_handlers_store, sink, a.clear_delay_buffer,
+			a.preserve_dtx && !a.clear_delay_buffer && !c.use_audio_player);
 
 	// if multiple input codecs transcode to the same output codec, we want to make sure
 	// that all the decoders output their media to the same encoder. we use the destination
@@ -3821,6 +3822,12 @@ out:
 }
 
 
+// RTP timestamps wrap at 32 bits even when stored in an unsigned long.
+// Compute the signed distance before converting to time or testing drift.
+static int32_t dtx_ts_delta(uint32_t ts, uint32_t previous) {
+	return (int32_t) (ts - previous);
+}
+
 static bool __dtx_drift_shift(struct dtx_buffer *dtxb, unsigned long ts,
 		int64_t tv_diff, int64_t ts_diff,
 		struct codec_ssrc_handler *ch)
@@ -3854,7 +3861,7 @@ static bool __dtx_drift_shift(struct dtx_buffer *dtxb, unsigned long ts,
 	else if (dtxb->packets.length >= rtpe_config.dtx_buffer) {
 		// inspect TS is most recent packet
 		struct dtx_packet *dtxp_last = t_queue_peek_tail(&dtxb->packets);
-		ts_diff = dtxp_last->packet ? dtxp_last->packet->ts - ts : 0;
+		ts_diff = dtxp_last->packet ? dtx_ts_delta(dtxp_last->packet->ts, ts) : 0;
 		int64_t ts_diff_us = ts_diff * 1000000L / dtxb->clockrate;
 		if (ts_diff_us >= rtpe_config.dtx_lag_us) {
 			// overflow
@@ -3891,7 +3898,7 @@ static bool __dtx_drift_drop(struct dtx_buffer *dtxb, unsigned long ts,
 	else if (dtxb->packets.length >= rtpe_config.dtx_buffer) {
 		// inspect TS is most recent packet
 		struct dtx_packet *dtxp_last = t_queue_peek_tail(&dtxb->packets);
-		ts_diff = dtxp_last->packet ? dtxp_last->packet->ts - ts : 0;
+		ts_diff = dtxp_last->packet ? dtx_ts_delta(dtxp_last->packet->ts, ts) : 0;
 		int64_t ts_diff_us = ts_diff * 1000000L / dtxb->clockrate;
 		if (ts_diff_us >= rtpe_config.dtx_lag_us) {
 			// overflow
@@ -3931,15 +3938,21 @@ static void __dtx_send_later(struct codec_timer *ct) {
 	struct codec_ssrc_handler *input_ch;
 
 	while (true) {
+		// The timer may have been dequeued just before a shutdown.
+		if (!dtxb->call) {
+			mutex_unlock(&dtxb->lock);
+			return;
+		}
+
 		// do we have a packet?
 		dtxp = t_queue_peek_head(&dtxb->packets);
 		if (dtxp) {
 			// inspect head packet and check TS, see if it's ready to be decoded
 			ts = dtxp->packet ? dtxp->packet->ts : dtxb->head_ts;
-			ts_diff = ts - dtxb->head_ts;
+			ts_diff = dtx_ts_delta(ts, dtxb->head_ts);
 			int64_t ts_diff_us = ts_diff * 1000000LL / dtxb->clockrate;
 
-			if (!dtxb->head_ts)
+			if (!dtxb->have_head_ts)
 				; // first packet
 			else if (ts_diff_us < -100000 || dtxb->discard_old_count > 3)
 				ilogs(dtx, LOG_DEBUG, "DTX timestamp reset (from %lu to %lu)", dtxb->head_ts, ts);
@@ -3973,12 +3986,14 @@ static void __dtx_send_later(struct codec_timer *ct) {
 			media_packet_release(&dtxb->last_mp);
 			media_packet_copy(&dtxb->last_mp, &dtxp->mp);
 			media_packet_copy(&mp_copy, &dtxp->mp);
-			if (dtxb->head_ts)
-				ts_diff = dtxp->packet ? dtxp->packet->ts - dtxb->head_ts : 0;
+			if (dtxb->have_head_ts)
+				ts_diff = dtxp->packet ? dtx_ts_delta(dtxp->packet->ts, dtxb->head_ts) : 0;
 			else
 				ts_diff = dtxb->tspp; // first packet
-			if (dtxp->packet)
+			if (dtxp->packet) {
 				ts = dtxb->head_ts = dtxp->packet->ts;
+				dtxb->have_head_ts = true;
+			}
 			else
 				ts = dtxb->head_ts;
 			tv_diff = rtpe_now - mp_copy.tv;
@@ -4002,13 +4017,11 @@ static void __dtx_send_later(struct codec_timer *ct) {
 		if (!ch && dtxb->csh)
 			ch = ssrc_handler_get(dtxb->csh);
 		input_ch = (dtxp && dtxp->input_handler) ? ssrc_handler_get(dtxp->input_handler) : NULL;
-		call = dtxb->call ? obj_get(dtxb->call) : NULL;
+		call = obj_get(dtxb->call);
 
-		// check but DTX buffer shutdown conditions
+		// Check DTX buffer shutdown conditions.
 		bool shutdown = false;
-		if (!call)
-			shutdown = true;
-		else if (!ch)
+		if (!ch)
 			shutdown = true;
 		else if (!ps)
 			shutdown = true;
@@ -4089,9 +4102,13 @@ static void __dtx_send_later(struct codec_timer *ct) {
 		// release and try again
 		mutex_unlock(&dtxb->lock);
 
-		if (call && mp_copy.ssrc_out && !ch->decode_only) {
+		if (mp_copy.ssrc_out && !ch->decode_only) {
 			// packet consumed - track seq
 			rwlock_lock_r(&call->master_lock);
+			if (G_UNLIKELY(dtxb->call != call)) {
+				rwlock_unlock_r(&call->master_lock);
+				goto out;
+			}
 			__ssrc_lock_both(&mp_copy);
 			mp_copy.ssrc_out->seq_diff--;
 			__ssrc_unlock_both(&mp_copy);
@@ -4124,6 +4141,12 @@ static void __dtx_send_later(struct codec_timer *ct) {
 	mutex_unlock(&dtxb->lock);
 
 	rwlock_lock_r(&call->master_lock);
+	// A re-offer can detach this queue and reset the encoder clock while
+	// we switch locks. Never decode or rearm a retired DTX timer.
+	if (G_UNLIKELY(dtxb->call != call)) {
+		rwlock_unlock_r(&call->master_lock);
+		goto out;
+	}
 	__ssrc_lock_both(&mp_copy);
 
 	mp_copy.dtx = true;
@@ -4225,6 +4248,7 @@ static void __dtx_soft_shutdown(struct dtx_buffer *dtxb) {
 		}
 	}
 	t_queue_clear_full(&dtxb->packets, dtx_packet_free);
+	dtxb->have_head_ts = false;
 	dtxb->head_ts = 0;
 }
 static void __dtx_shutdown(struct dtx_buffer *dtxb) {
@@ -4282,6 +4306,13 @@ static void __dtx_setup(struct codec_ssrc_handler *ch) {
 }
 static void __dtx_buffer_restart(void *p, void *arg) {
 	struct codec_ssrc_handler *ch = p;
+	if (ch->dtx_buffer) {
+		// Never rewrite live timer fields. A switch to a shared encoder
+		// does require a fresh buffer, even if the destination PT matches.
+		if (ch->handler->output_handler == ch->handler)
+			return;
+		__ssrc_handler_stop(ch, NULL);
+	}
 	__dtx_setup(ch);
 }
 static void __dtx_restart(struct codec_handler *h) {
@@ -4315,6 +4346,12 @@ static void __ssrc_handler_stop(void *p, void *arg) {
 	struct codec_ssrc_handler *ch = p;
 	if (ch->dtx_buffer) {
 		mutex_lock(&ch->dtx_buffer->lock);
+		const struct ssrc_entry_call *active = arg;
+		if (active && !ch->chain && ch->dtx_buffer->ct.next
+				&& ch->dtx_buffer->ssrc == active->h.ssrc && ch->h.ssrc == active->h.ssrc) {
+			mutex_unlock(&ch->dtx_buffer->lock);
+			return;
+		}
 		__dtx_shutdown(ch->dtx_buffer);
 		mutex_unlock(&ch->dtx_buffer->lock);
 
@@ -4322,12 +4359,37 @@ static void __ssrc_handler_stop(void *p, void *arg) {
 	}
 	codec_cc_stop(ch->chain);
 }
+// Source and destination must both survive the update. A subsequent
+// passthrough switch or transcoder reset still calls __handler_shutdown().
+static bool dtx_can_refresh(struct codec_handler *h) {
+	if (!h->transcoder || h->handler_func != handler_func_transcode || h->output_handler != h
+			|| h->delay_buffer || h->transform || h->pcm_dtmf_detect || h->dtmf_injector
+			|| h->packet_decoded != packet_decoded_encode || h->source_pt.codec_def->supplemental
+			|| !t_hash_table_is_set(h->media->codecs.codecs) || !t_hash_table_is_set(h->i.sink->codecs.codecs))
+		return false;
+	const rtp_payload_type *src = t_hash_table_lookup(h->media->codecs.codecs,
+			GINT_TO_POINTER(h->source_pt.payload_type));
+	const rtp_payload_type *dst = t_hash_table_lookup(h->i.sink->codecs.codecs,
+			GINT_TO_POINTER(h->dest_pt.payload_type));
+	return src && dst && src->ptime == h->source_pt.ptime && dst->ptime == h->dest_pt.ptime
+		&& rtp_payload_type_eq_exact(src, &h->source_pt)
+		&& rtp_payload_type_eq_exact(dst, &h->dest_pt);
+}
 void codec_handlers_stop(codec_handlers_q *q, struct call_media *sink, bool clear_delay_buffer) {
+	__codec_handlers_stop(q, sink, clear_delay_buffer, false);
+}
+static void __codec_handlers_stop(codec_handlers_q *q, struct call_media *sink, bool clear_delay_buffer,
+		bool preserve_dtx)
+{
 	for (__auto_type l = q->head; l; l = l->next) {
 		struct codec_handler *h = l->data;
 
 		if (sink && h->i.sink != sink)
 			continue;
+
+		struct ssrc_entry_call *active = NULL;
+		if (preserve_dtx && dtx_can_refresh(h))
+			active = call_get_first_ssrc(&h->media->ssrc_hash_in);
 
 		if (h->delay_buffer) {
 			mutex_lock(&h->delay_buffer->lock);
@@ -4336,7 +4398,7 @@ void codec_handlers_stop(codec_handlers_q *q, struct call_media *sink, bool clea
 
 			delay_buffer_stop(&h->delay_buffer);
 		}
-		ssrc_hash_foreach(&h->ssrc_hash, __ssrc_handler_stop, NULL);
+		ssrc_hash_foreach(&h->ssrc_hash, __ssrc_handler_stop, active);
 		__transform_handler_shutdown(h->transform);
 	}
 }
