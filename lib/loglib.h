@@ -18,6 +18,11 @@ extern int get_local_log_level(unsigned int);
 typedef void write_log_t(int facility_priority, const char *format, ...) __attribute__ ((format (printf, 2, 3)));
 extern write_log_t *write_log;
 
+typedef void log_line_t(int xprio, const char *prio_prefix, const char *prefix, const char *msg, int len);
+extern log_line_t *log_line;
+log_line_t log_line_text;
+log_line_t log_line_json;
+
 int parse_log_facility(const char *name, int *dst);
 void print_available_log_facilities (void);
 
@@ -26,6 +31,7 @@ void log_to_stderr(int facility_priority, const char *format, ...) __attribute__
 void log_init(const char *);
 void log_free(void);
 
+void log_escape_json(GString *out, const char *s, size_t len);
 void __vpilog(int prio, const char *prefix, const char *fmt, va_list);
 void __ilog_np(int prio, const char *format, ...) __attribute__ ((format (printf, 2, 3)));
 

@@ -30,6 +30,7 @@ static write_log_t log_both;
 
 unsigned int max_log_line_length = 500;
 write_log_t *write_log = (write_log_t *) log_both;
+log_line_t *log_line = log_line_text;
 
 
 static const _fac_code_t _facilitynames[] =
@@ -128,10 +129,84 @@ static void log_both(int facility_priority, const char *format, ...) {
 
 
 
+void log_escape_json(GString *out, const char *s, size_t len) {
+	const char *end = s + len;
+
+	while (s < end) {
+		unsigned char c = *s;
+		if (c >= 0x80) {
+			if (g_utf8_get_char_validated(s, end - s) < 0x110000) {
+				const char *next = g_utf8_next_char(s);
+				g_string_append_len(out, s, next - s);
+				s = next;
+			}
+			else {
+				g_string_append(out, "\\ufffd");
+				s++;
+			}
+			continue;
+		}
+		if (c == '"' || c == '\\') {
+			g_string_append_c(out, '\\');
+			g_string_append_c(out, c);
+		}
+		else if (c == '\n')
+			g_string_append(out, "\\n");
+		else if (c == '\r')
+			g_string_append(out, "\\r");
+		else if (c == '\t')
+			g_string_append(out, "\\t");
+		else if (c < 0x20)
+			g_string_append_printf(out, "\\u%04x", c);
+		else
+			g_string_append_c(out, c);
+		s++;
+	}
+}
+
+void log_line_text(int xprio, const char *prio_prefix, const char *prefix, const char *msg, int len) {
+	const char *piece = msg;
+	const char *infix = "";
+
+	while (1) {
+		unsigned int max_line_len = rtpe_common_config_ptr->max_log_line_length;
+		unsigned int skip_len = max_line_len;
+		if (rtpe_common_config_ptr->split_logs) {
+			char *newline = strchr(piece, '\n');
+			if (newline) {
+				unsigned int nl_pos = newline - piece;
+				if (!max_line_len || nl_pos < max_line_len) {
+					max_line_len = nl_pos;
+					skip_len = nl_pos + 1;
+					if (nl_pos >= 1 && piece[nl_pos-1] == '\r')
+						max_line_len--;
+				}
+			}
+		}
+
+		if (!max_line_len)
+			break;
+		if (len <= max_line_len)
+			break;
+
+		write_log(xprio, "%s: %s%s%.*s ...", prio_prefix, prefix, infix, max_line_len, piece);
+		len -= skip_len;
+		piece += skip_len;
+		infix = "... ";
+	}
+
+	write_log(xprio, "%s: %s%s%.*s", prio_prefix, prefix, infix, len, piece);
+}
+
+void log_line_json(int xprio, const char *prio_prefix, const char *prefix, const char *msg, int len) {
+	g_autoptr(GString) esc = g_string_new("");
+	if (len > 0)
+		log_escape_json(esc, msg, len);
+	write_log(xprio, "{\"level\":\"%s\",%s\"message\":\"%s\"}", prio_prefix, prefix, esc->str);
+}
+
 void __vpilog(int prio, const char *prefix, const char *fmt, va_list ap) {
 	g_autofree char *msg = NULL;
-	char *piece;
-	const char *infix = "";
 	int len, xprio;
 	const char *prio_prefix;
 
@@ -181,36 +256,7 @@ void __vpilog(int prio, const char *prefix, const char *fmt, va_list ap) {
 			return;
 	}
 
-	piece = msg;
-
-	while (1) {
-		unsigned int max_line_len = rtpe_common_config_ptr->max_log_line_length;
-		unsigned int skip_len = max_line_len;
-		if (rtpe_common_config_ptr->split_logs) {
-			char *newline = strchr(piece, '\n');
-			if (newline) {
-				unsigned int nl_pos = newline - piece;
-				if (!max_line_len || nl_pos < max_line_len) {
-					max_line_len = nl_pos;
-					skip_len = nl_pos + 1;
-					if (nl_pos >= 1 && piece[nl_pos-1] == '\r')
-						max_line_len--;
-				}
-			}
-		}
-
-		if (!max_line_len)
-			break;
-		if (len <= max_line_len)
-			break;
-
-		write_log(xprio, "%s: %s%s%.*s ...", prio_prefix, prefix, infix, max_line_len, piece);
-		len -= skip_len;
-		piece += skip_len;
-		infix = "... ";
-	}
-
-	write_log(xprio, "%s: %s%s%.*s", prio_prefix, prefix, infix, len, piece);
+	log_line(xprio, prio_prefix, prefix, msg, len);
 }
 
 
