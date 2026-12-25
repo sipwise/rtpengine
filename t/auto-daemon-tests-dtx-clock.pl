@@ -8,11 +8,110 @@ use NGCP::Rtpengine::AutoTest;
 use Test::More;
 
 # Check continuous DTX output separately from restarts after playback.
-autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1
+autotest_start(qw(--config-file=none -t -1 -i pub:1/203.0.113.1 -i alt/203.0.113.2
 	-n 2223 -f -L 7 -E --silence-detect=1 --dtx-delay=50 --max-dtx=1 --codec-num-threads=2)) or die;
 
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 use IO::Select;
+
+# Sequence and timestamp alone miss a DTX queue flush. Send the same
+# twelve distinct PCMU frames twice, re-offering during the second copy.
+for my $case (qw(active wrap zero hold switch group)) {
+	my ($a, $b) = new_call([qw(198.51.100.10 5010)], [qw(198.51.100.10 5012)]);
+	my $name = "DTX refresh ($case)";
+	my $rev = 0;
+	my $negotiate = sub {
+		my ($dir, $move) = @_;
+		my %tags = ('from-tag' => ft());
+		$tags{direction} = $move ? [qw(alt alt)] : [qw(pub pub)] if $case eq 'group';
+		$tags{'to-tag'} = tt() if ++$rev > 1;
+		my $sdp = "v=0\r\no=- 100 $rev IN IP4 198.51.100.10\r\ns=test\r\n"
+			. "c=IN IP4 198.51.100.10\r\nt=0 0\r\n";
+		rtpe_req('offer', $name, { %tags, codec => { transcode => ['PCMA'] },
+			sdp => $sdp . "m=audio 5010 RTP/AVP 0\r\na=$dir\r\n" });
+		my $reply = rtpe_req('answer', $name, { %tags, 'to-tag' => tt(),
+			sdp => $sdp . "m=audio 5012 RTP/AVP 8\r\na=$dir\r\n" });
+		like($reply->{sdp}, qr/^a=$dir\r?$/m, "$name: $dir negotiated");
+		like($reply->{sdp}, qr/^c=IN IP4 203\.0\.113\.2\r?$/m, "$name: moved to alt") if $move;
+		$reply->{sdp} =~ /^m=audio (\d+)/m or die 'missing audio port';
+		return $1;
+	};
+	my $port = $negotiate->('sendrecv');
+	my $sel = IO::Select->new($b);
+	my (@reference, @speech, $first_ssrc, $resumed);
+	my $receive = sub {
+		my $p;
+		$b->recv($p, 65535) or die "recv: $!";
+		my ($pt, $seq, $ts, $ssrc, $audio) = unpack('x C n N N H*', $p);
+		$first_ssrc //= $ssrc;
+		my $second = $case eq 'switch' ? @speech || $ssrc != $first_ssrc
+				: $case eq 'hold' ? $resumed : @reference >= 12;
+		if ($second) {
+			push @speech, [$pt & 0x7f, $seq, $ts, $ssrc, $audio];
+		}
+		elsif (@reference < 12) {
+			push @reference, $audio;
+		}
+	};
+	# Keep speech active up to the discontinuity, allowing the reference
+	# frames to clear the queue before the old source is stopped.
+	my $split = $case eq 'hold' || $case eq 'switch' ? 18 : 12;
+	my ($seq, $ts, $ssrc) = (100, 90000, 0x4321);
+	$ts = 0xfffff5b0 if $case eq 'wrap';
+	$ts = 0xfffff560 if $case eq 'zero';
+	my $start = clock_gettime(CLOCK_MONOTONIC);
+	for my $i (0 .. $split + 11) {
+		my $wait = $start + $i * 0.02 - clock_gettime(CLOCK_MONOTONIC);
+		sleep($wait) if $wait > 0;
+		if ($i == $split && $case eq 'hold') {
+			$negotiate->('inactive');
+			$receive->() while $sel->can_read(0);
+			ok(!$sel->can_read(0.15), "$name: inactive stops DTX");
+			$port = $negotiate->('sendrecv');
+			$resumed = 1;
+			$start = clock_gettime(CLOCK_MONOTONIC) - $i * 0.02;
+			$ts += 8 * 160;
+		}
+		elsif ($i == $split && $case eq 'switch') {
+			($seq, $ts, $ssrc) = (5000, 800000, 0x1234);
+		}
+		my $marker = $i < $split ? $i : $i - $split;
+		snd($a, $port, rtp(0, $seq++, $ts, $ssrc, chr(0x20 + $marker) x 160));
+		$ts = ($ts + 160) & 0xffffffff;
+		$receive->() while $sel->can_read(0);
+		next unless $i == $split + 5;
+		if ($case eq 'zero') {
+			# TS zero was a real packet. A pause of one frame immediately
+			# after it must be filled, even without an SDP exchange.
+			$ts += 160;
+			$start += 0.02;
+		}
+		else {
+			sleep(0.005);
+			is($negotiate->('sendrecv'), $port, "$name: refresh retains the RTP port");
+		}
+	}
+	my $count = $case eq 'zero' ? 13 : 12;
+	$receive->() while @speech < $count && $sel->can_read(2);
+	my %distinct = map { $_ => 1 } @reference;
+	is(scalar keys %distinct, 12, "$name: reference frames are distinct");
+	if (@speech) {
+		my ($pt, $q, $t, $source) = @{$speech[0]};
+		isnt($source, $first_ssrc, "$name: new speech SSRC") if $case eq 'switch';
+		is_deeply([map { [@{$_}[0 .. 3]] } @speech],
+			[map { [8, ($q + $_) & 0xffff, ($t + $_ * 160) & 0xffffffff, $source] } 0 .. $count - 1],
+			"$name: consecutive PCMA packets on one SSRC");
+	}
+	splice @speech, 6, 1 if $case eq 'zero' && @speech > 6;
+	is_deeply([map { $_->[4] } @speech], \@reference, "$name: preserves every buffered frame");
+	if ($case eq 'group') {
+		# The group retained pub:1. An actual interface change must retire its DTX timer.
+		$negotiate->('sendrecv', 1);
+		$receive->() while $sel->can_read(0);
+		ok(!$sel->can_read(0.15), "$name: no DTX from the old route");
+	}
+	rtpe_req('delete', $name, {'from-tag' => ft()});
+}
 
 # Exercise equal rates, different RTP rates, and the G.722 sample/RTP rate factor.
 for my $profile (
