@@ -2271,22 +2271,20 @@ static void __tos_change(call_t *call, const sdp_ng_flags *flags) {
 	__set_all_tos(call);
 }
 
+static bool media_interface_matches(const struct call_media *media, const str *ifname) {
+	const struct logical_intf *intf = media->logical_intf;
+	return intf && intf->preferred_family == media->desired_family
+		&& (!ifname || !ifname->s || !str_cmp_str(&intf->name, ifname)
+				|| t_hash_table_lookup(intf->rr_specs, ifname));
+}
+
 static void __init_interface(struct call_media *media, const str *ifname, int num_ports) {
 	if (!media->logical_intf)
 		media->logical_intf = media->monologue->logical_intf;
 	if (!media->desired_family)
 		media->desired_family = media->monologue->desired_family;
-	if (!media->logical_intf)
-		goto get;
-	if (media->logical_intf->preferred_family != media->desired_family)
-		goto get;
-	if (!ifname || !ifname->s)
+	if (media_interface_matches(media, ifname))
 		return;
-	if (!str_cmp_str(&media->logical_intf->name, ifname))
-		return;
-	if (t_hash_table_lookup(media->logical_intf->rr_specs, ifname))
-		return;
-get:
 	media->logical_intf = get_logical_interface(ifname, media->desired_family, num_ports);
 	if (G_UNLIKELY(!media->logical_intf)) {
 		/* legacy support */
@@ -2624,7 +2622,7 @@ static void media_set_protocol(struct call_media *media, struct call_media *othe
 
 __attribute__((nonnull(1, 2, 3, 4)))
 static void codecs_offer(struct call_media *receiver, struct call_media *sender,
-		struct stream_params *sp, sdp_ng_flags *flags, bool preserve_dtx)
+		struct stream_params *sp, sdp_ng_flags *flags)
 {
 	ilogs(codec, LOG_DEBUG, "Updating codecs for offerer " STR_FORMAT " #%u",
 			STR_FMT(&sender->monologue->tag),
@@ -2680,6 +2678,7 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 	codec_tracker_update(&receiver->codecs, &sp->codecs, true);
 
 	// set up handlers
+	bool preserve_dtx = SP_ISSET(sp, DTX_REFRESH);
 	codec_handlers_update(receiver, sender, .preserve_dtx = preserve_dtx, .flags = flags, .sp = sp,
 			.allow_asymmetric = !!(flags->allow_asymmetric_codecs));
 
@@ -2702,7 +2701,7 @@ static void codecs_offer(struct call_media *receiver, struct call_media *sender,
 
 __attribute__((nonnull(1, 2, 3, 4)))
 static void codecs_answer(struct call_media *receiver, struct call_media *sender,
-		struct stream_params *sp, sdp_ng_flags *flags, bool preserve_dtx)
+		struct stream_params *sp, sdp_ng_flags *flags)
 {
 	ilogs(codec, LOG_DEBUG, "Updating codecs for answerer " STR_FORMAT " #%u",
 			STR_FMT(&sender->monologue->tag),
@@ -2738,6 +2737,7 @@ static void codecs_answer(struct call_media *receiver, struct call_media *sender
 	// update callee side codec handlers again (second pass after the offer) as we
 	// might need to update some handlers, e.g. when supplemental codecs have been
 	// rejected
+	bool preserve_dtx = SP_ISSET(sp, DTX_REFRESH);
 	codec_handlers_update(sender, receiver, .preserve_dtx = preserve_dtx,
 			.allow_asymmetric = !!flags->allow_asymmetric_codecs);
 
@@ -2776,11 +2776,10 @@ void codecs_offer_answer(struct call_media *receiver, struct call_media *sender,
 		struct stream_params *sp,
 		sdp_ng_flags *flags)
 {
-	bool preserve_dtx = SP_ISSET(sp, DTX_REFRESH);
 	if (flags->opmode != OP_ANSWER)
-		codecs_offer(receiver, sender, sp, flags, preserve_dtx);
+		codecs_offer(receiver, sender, sp, flags);
 	else
-		codecs_answer(receiver, sender, sp, flags, preserve_dtx);
+		codecs_answer(receiver, sender, sp, flags);
 }
 
 __attribute__((nonnull(1)))
@@ -4030,8 +4029,7 @@ static bool dtx_refresh_media(const struct call_media *m, const str *direction) 
 		&& !MEDIA_ISSET2(m, ECHO, BLACKHOLE) && !m->bundle && !m->extmap.length
 		&& !m->buffer_delay && !m->sp.sdes_params.length
 		&& m->sp.protocol == m->protocol && !SP_ISSET(&m->sp, ICE)
-		&& m->logical_intf && m->logical_intf->preferred_family == m->desired_family
-		&& (!direction->s || !str_cmp_str(&m->logical_intf->name, direction));
+		&& media_interface_matches(m, direction);
 }
 
 // Check the old route before applying the new SDP. For an answer the

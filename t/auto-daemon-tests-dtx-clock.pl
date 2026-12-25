@@ -8,7 +8,7 @@ use NGCP::Rtpengine::AutoTest;
 use Test::More;
 
 # Check continuous DTX output separately from restarts after playback.
-autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1
+autotest_start(qw(--config-file=none -t -1 -i pub:1/203.0.113.1 -i alt/203.0.113.2
 	-n 2223 -f -L 7 -E --silence-detect=1 --dtx-delay=50 --max-dtx=1 --codec-num-threads=2)) or die;
 
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
@@ -16,13 +16,14 @@ use IO::Select;
 
 # Sequence and timestamp alone miss a DTX queue flush. Send the same
 # twelve distinct PCMU frames twice, re-offering during the second copy.
-for my $case (qw(active wrap zero hold switch)) {
+for my $case (qw(active wrap zero hold switch group)) {
 	my ($a, $b) = new_call([qw(198.51.100.10 5010)], [qw(198.51.100.10 5012)]);
 	my $name = "DTX refresh ($case)";
 	my $rev = 0;
 	my $negotiate = sub {
-		my ($dir) = @_;
+		my ($dir, $move) = @_;
 		my %tags = ('from-tag' => ft());
+		$tags{direction} = $move ? [qw(alt alt)] : [qw(pub pub)] if $case eq 'group';
 		$tags{'to-tag'} = tt() if ++$rev > 1;
 		my $sdp = "v=0\r\no=- 100 $rev IN IP4 198.51.100.10\r\ns=test\r\n"
 			. "c=IN IP4 198.51.100.10\r\nt=0 0\r\n";
@@ -31,6 +32,7 @@ for my $case (qw(active wrap zero hold switch)) {
 		my $reply = rtpe_req('answer', $name, { %tags, 'to-tag' => tt(),
 			sdp => $sdp . "m=audio 5012 RTP/AVP 8\r\na=$dir\r\n" });
 		like($reply->{sdp}, qr/^a=$dir\r?$/m, "$name: $dir negotiated");
+		like($reply->{sdp}, qr/^c=IN IP4 203\.0\.113\.2\r?$/m, "$name: moved to alt") if $move;
 		$reply->{sdp} =~ /^m=audio (\d+)/m or die 'missing audio port';
 		return $1;
 	};
@@ -102,6 +104,12 @@ for my $case (qw(active wrap zero hold switch)) {
 	}
 	splice @speech, 6, 1 if $case eq 'zero' && @speech > 6;
 	is_deeply([map { $_->[4] } @speech], \@reference, "$name: preserves every buffered frame");
+	if ($case eq 'group') {
+		# The group retained pub:1. An actual interface change must retire its DTX timer.
+		$negotiate->('sendrecv', 1);
+		$receive->() while $sel->can_read(0);
+		ok(!$sel->can_read(0.15), "$name: no DTX from the old route");
+	}
 	rtpe_req('delete', $name, {'from-tag' => ft()});
 }
 

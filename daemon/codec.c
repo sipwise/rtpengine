@@ -3953,7 +3953,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 			int64_t ts_diff_us = ts_diff * 1000000LL / dtxb->clockrate;
 
 			if (!dtxb->have_head_ts)
-				; // first packet
+				ts_diff = dtxb->tspp; // first packet
 			else if (ts_diff_us < -100000 || dtxb->discard_old_count > 3)
 				ilogs(dtx, LOG_DEBUG, "DTX timestamp reset (from %lu to %lu)", dtxb->head_ts, ts);
 			else if (ts_diff < 0 || (ts_diff == 0 && discarded_old)) {
@@ -3986,16 +3986,10 @@ static void __dtx_send_later(struct codec_timer *ct) {
 			media_packet_release(&dtxb->last_mp);
 			media_packet_copy(&dtxb->last_mp, &dtxp->mp);
 			media_packet_copy(&mp_copy, &dtxp->mp);
-			if (dtxb->have_head_ts)
-				ts_diff = dtxp->packet ? dtx_ts_delta(dtxp->packet->ts, dtxb->head_ts) : 0;
-			else
-				ts_diff = dtxb->tspp; // first packet
 			if (dtxp->packet) {
-				ts = dtxb->head_ts = dtxp->packet->ts;
+				dtxb->head_ts = ts;
 				dtxb->have_head_ts = true;
 			}
-			else
-				ts = dtxb->head_ts;
 			tv_diff = rtpe_now - mp_copy.tv;
 		}
 		else {
@@ -4359,21 +4353,21 @@ static void __ssrc_handler_stop(void *p, void *arg) {
 	}
 	codec_cc_stop(ch->chain);
 }
+static bool dtx_pt_unchanged(const struct codec_store *cs, const rtp_payload_type *pt) {
+	if (!t_hash_table_is_set(cs->codecs))
+		return false;
+	const rtp_payload_type *next = t_hash_table_lookup(cs->codecs, GINT_TO_POINTER(pt->payload_type));
+	return next && next->ptime == pt->ptime && rtp_payload_type_eq_exact(next, pt);
+}
 // Source and destination must both survive the update. A subsequent
 // passthrough switch or transcoder reset still calls __handler_shutdown().
 static bool dtx_can_refresh(struct codec_handler *h) {
 	if (!h->transcoder || h->handler_func != handler_func_transcode || h->output_handler != h
 			|| h->delay_buffer || h->transform || h->pcm_dtmf_detect || h->dtmf_injector
-			|| h->packet_decoded != packet_decoded_encode || h->source_pt.codec_def->supplemental
-			|| !t_hash_table_is_set(h->media->codecs.codecs) || !t_hash_table_is_set(h->i.sink->codecs.codecs))
+			|| h->packet_decoded != packet_decoded_encode || h->source_pt.codec_def->supplemental)
 		return false;
-	const rtp_payload_type *src = t_hash_table_lookup(h->media->codecs.codecs,
-			GINT_TO_POINTER(h->source_pt.payload_type));
-	const rtp_payload_type *dst = t_hash_table_lookup(h->i.sink->codecs.codecs,
-			GINT_TO_POINTER(h->dest_pt.payload_type));
-	return src && dst && src->ptime == h->source_pt.ptime && dst->ptime == h->dest_pt.ptime
-		&& rtp_payload_type_eq_exact(src, &h->source_pt)
-		&& rtp_payload_type_eq_exact(dst, &h->dest_pt);
+	return dtx_pt_unchanged(&h->media->codecs, &h->source_pt)
+		&& dtx_pt_unchanged(&h->i.sink->codecs, &h->dest_pt);
 }
 void codec_handlers_stop(codec_handlers_q *q, struct call_media *sink, bool clear_delay_buffer) {
 	__codec_handlers_stop(q, sink, clear_delay_buffer, false);
