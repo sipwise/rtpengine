@@ -842,6 +842,7 @@ struct call {
 	str			recording_pattern;
 
 	struct call_iterator_entry iterator[NUM_CALL_ITERATORS];
+	call_q			merged; // still in the iterators, see call_unlock()
 	int			cpu_affinity;
 	enum block_dtmf_mode	block_dtmf;
 
@@ -1058,6 +1059,8 @@ __attribute__((nonnull(1)))
 void call_unlock_release(call_t *c);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(call_t, call_unlock_release)
 
+__attribute__((nonnull(1)))
+void call_unlock(call_t *c);
 __attribute__((nonnull(1)))
 void call_q_unlock_release(call_q *);
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC(call_q, call_q_unlock_release);

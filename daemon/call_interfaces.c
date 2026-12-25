@@ -298,7 +298,7 @@ static void streams_parse(const char *s, sdp_streams_q *q) {
 INLINE void call_unlock_release_update(call_t **c) {
 	if (!*c)
 		return;
-	rwlock_unlock_w(&(*c)->master_lock);
+	call_unlock(*c);
 	redis_update_onekey(*c, rtpe_redis_write);
 	obj_release(*c);
 }
