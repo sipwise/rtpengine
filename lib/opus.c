@@ -150,7 +150,7 @@ static void opus_dred_close(codec_options_t *opts) {
 	opts->opus.duration = 0;
 }
 
-static bool libopus_recover(decoder_t *dec, const struct decoder_lookahead *next, int ptime, frame_q *out) {
+static bool libopus_recover(decoder_t *dec, struct decoder_lookahead *next, int ptime, frame_q *out) {
 	__auto_type d = &dec->codec_options.opus;
 	if (ptime <= 0 || ptime > 120 || ptime % 5 || next->offset_ms < ptime || next->offset_ms > d->duration)
 		return false;
@@ -169,7 +169,7 @@ static bool libopus_recover(decoder_t *dec, const struct decoder_lookahead *next
 	// alignment offset cannot truncate the oldest requested frame.
 	if (!d->packet || str_cmp_str(d->packet, next->payload)) {
 		g_clear_pointer(&d->packet, str_free);
-		d->packet = str_dup(next->payload);
+		d->packet = g_steal_pointer(&next->payload);
 		d->coverage = opus_dred_parse(d->decoder, d->dred, (const unsigned char *) d->packet->s,
 				d->packet->len, offset + rate / 25, rate, &d->end, 0);
 		if (d->coverage == OPUS_UNIMPLEMENTED) {

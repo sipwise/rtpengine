@@ -703,9 +703,10 @@ static void test_opus_silence_dtx(const str *opts) {
 	// The next packet arrives between deadlines. Neither tick may be skipped.
 	int ret = decoder_dtx(dec, 960, 20, NULL, check_opus_frame, &count, &silent);
 	assert(!ret && count == 2 && silent);
-	struct decoder_lookahead next = { .offset_ms = 20, .payload = &data };
+	struct decoder_lookahead next = { .offset_ms = 20, .payload = str_dup(&data) };
 	ret = decoder_dtx(dec, 1920, 20, &next, check_opus_frame, &count, &silent);
-	assert(!ret && count == 3 && silent);
+	assert(!ret && count == 3 && silent && !next.recovered);
+	str_free(next.payload);
 	ret = decoder_input_data(dec, &data, 2880, false, check_opus_frame, &count, &silent);
 	assert(!ret && count == 4 && !silent);
 	encoder_free(enc);
@@ -738,9 +739,10 @@ static int test_opus_dred_decoder(void) {
 	frame_q frames = TYPED_GQUEUE_INIT;
 	// A regular Opus silence packet has no redundancy.
 	str silence = STR_CONST("\xf8\xff\xfe");
-	next.payload = &silence;
+	next.payload = str_dup(&silence);
 	bool recovered = dec->recover(dec, &next, 20, &frames);
 	assert(!recovered && !frames.length);
+	g_clear_pointer(&next.payload, str_free);
 	assert(ret == OPUS_OK && dec->recover);
 
 	// Feed 20 ms frames, omitting two consecutive packets. The timer must
@@ -762,26 +764,33 @@ static int test_opus_dred_decoder(void) {
 		assert(ret == 0);
 	}
 	assert(count == 20);
-	next.payload = &data;
 	// The same extension ID with another model prefix must fall back
 	// to ordinary DTX. Only the test fixture's version byte changes.
 	int pos = dred_version_offset(packet, data.len);
 	int version = packet[pos];
 	packet[pos] = version == 12 ? 10 : 12;
+	next.payload = str_dup(&data);
 	recovered = dec->recover(dec, &next, 20, &frames);
 	assert(!recovered && !frames.length);
+	g_clear_pointer(&next.payload, str_free);
 	packet[pos] = version;
+	next.payload = str_dup(&data);
 	next.offset_ms = 220;
 	recovered = dec->recover(dec, &next, 20, &frames);
 	assert(!recovered && !frames.length);
+	str *first = next.payload;
 	for (int i = 20; i < 22; i++) {
+		if (i == 21)
+			next.payload = str_dup(&data);
 		next.offset_ms = (22 - i) * 20;
 		bool silent = true;
 		ret = decoder_dtx(dec, i * 960, 20, &next, check_opus_frame, &count, &silent);
-		assert(ret == 0 && count == i + 1 && !silent);
+		assert(ret == 0 && count == i + 1 && !silent && next.recovered);
+		assert(dec->codec_options.opus.packet == first);
+		g_clear_pointer(&next.payload, str_free);
 	}
 	ret = decoder_input_data(dec, &data, 22 * 960, false, check_opus_frame, &count, NULL);
-	assert(ret == 0 && count == 23);
+	assert(ret == 0 && count == 23 && !dec->codec_options.opus.packet);
 	encoder_free(enc);
 	decoder_close(dec);
 	return version;

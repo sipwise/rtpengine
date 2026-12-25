@@ -244,7 +244,7 @@ void decoder_close(decoder_t *dec) {
 
 
 static int __decoder_input_data(decoder_t *dec, const str *data, unsigned long ts, int *ptime,
-		bool mark, const struct decoder_lookahead *next,
+		bool mark, struct decoder_lookahead *next,
 		int (*callback)(decoder_t *, AVFrame *, void *u1, void *u2), void *u1, void *u2)
 {
 	frame_q frames = TYPED_GQUEUE_INIT;
@@ -280,8 +280,12 @@ static int __decoder_input_data(decoder_t *dec, const str *data, unsigned long t
 
 	if (data)
 		dec->def->codec_type->decoder_input(dec, data, &frames, mark);
-	else if (!next || !dec->recover || !dec->recover(dec, next, *ptime, &frames))
-		dec->dtx.do_dtx(dec, &frames, *ptime);
+	else {
+		if (next)
+			next->recovered = dec->recover && dec->recover(dec, next, *ptime, &frames);
+		if (!next || !next->recovered)
+			dec->dtx.do_dtx(dec, &frames, *ptime);
+	}
 
 	int ret = 0;
 
@@ -342,7 +346,7 @@ int decoder_input_data_ptime(decoder_t *dec, const str *data, unsigned long ts, 
 		return 0;
 	return __decoder_input_data(dec, data, ts, ptime, mark, NULL, callback, u1, u2);
 }
-int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime, const struct decoder_lookahead *next,
+int decoder_dtx(decoder_t *dec, unsigned long ts, int ptime, struct decoder_lookahead *next,
 		int (*callback)(decoder_t *, AVFrame *, void *u1, void *u2), void *u1, void *u2)
 {
 	return __decoder_input_data(dec, NULL, ts, &ptime, false, next, callback, u1, u2);
