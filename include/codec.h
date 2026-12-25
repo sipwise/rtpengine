@@ -151,6 +151,7 @@ void mqtt_timer_start(struct mqtt_timer **mqtp, call_t *call, struct call_media 
 struct codec_handler *codec_handler_get(struct call_media *, int payload_type, struct call_media *sink,
 		struct sink_handler *);
 void codec_handlers_free(struct call_media *);
+void codec_handler_update_fmtp(struct codec_handler *, const rtp_payload_type *);
 struct codec_handler *codec_handler_make_playback(const rtp_payload_type *src_pt,
 		const rtp_payload_type *dst_pt, unsigned long ts, struct call_media *, uint32_t ssrc,
 		str_case_value_ht codec_set);

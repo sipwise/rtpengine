@@ -1671,12 +1671,33 @@ The following keys are understood:
 	are ptime, the `fmtp` string, and additional codec-specific options. For example
 	`iLBC/8000/1///mode=30` to use `mode=30` as `fmtp` string.
 
-	For Opus, the string of codec-specific options is passed
-	directly to ffmpeg, so all ffmpeg codec options can be set. Use
-	space, colon, semicolon, or comma to separate individual
-	options. For example to set the encoding complexity (also known
-	as compression level by ffmpeg):
-	`opus/48000/2////compression_level=2`
+	For Opus, separate codec-specific options with semicolons. For example,
+	`opus/48000/2////compression_level=2` sets the libopus encoder complexity.
+
+	Use `dred_duration` to request Opus Deep Redundancy (DRED) on a transcoded
+	Opus output. Specify the maximum duration in milliseconds, in steps of
+	10 from 0 (off, the default) to 1040. For example,
+	`opus/48000/2/64000/20//packet_loss=25;dred_duration=200` requests up to
+	200 ms of redundancy. The actual amount depends on the available bitrate,
+	estimated packet loss and audio activity. With a zero loss estimate the
+	encoder may omit redundancy entirely.
+
+	On a transcoded Opus input, the same option bounds the recovery window.
+	Recovery requires a nonzero `--dtx-delay` and synchronous transcoding.
+	See [Opus packet loss recovery](transcoding.md#opus-packet-loss-recovery).
+
+	With DRED-enabled libopus 1.6 or 1.6.1, this option also enables
+	[Opus DRED signalling](transcoding.md#opus-dred-signalling) on the
+	transcoded leg using experimental ID 126, version 12. An explicit
+	receive list without 126 disables transmission of DRED. A peer can
+	lower the transmit limit with `ext126-dred-duration` or the draft
+	spelling `ext32-dred-duration` in an offer, answer or re-offer. A missing limit
+	keeps the configured value for peers configured out of band. On
+	libopus 1.5 and unrecognised versions, any extension list or DRED
+	duration (including `sprop-` parameters) disables DRED transmission
+	because ID 126 alone cannot establish model compatibility. Remote
+	SDP alone cannot enable the local codec option. An invalid local value
+	or unsupported encoder control leaves DRED disabled.
 
 	If a literal `=` cannot be used due to parsing constraints (i.e. being wrongly
 	interpreted as a key-value pair), it can be escaped by using two dashes instead,

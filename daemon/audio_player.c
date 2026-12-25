@@ -86,12 +86,11 @@ bool audio_player_setup(struct call_media *m, const rtp_payload_type *dst_pt,
 	// check if objects exists and parameters are still the same
 
 	if ((ap = m->audio_player) && (mp = ap->mp)) {
-		if (!media_player_pt_match(mp, &src_pt, dst_pt))
-			{ /* do reset below */ }
-		if (ap->ptime != ptime_smp || ap->ptime_us != ptime_us)
-			{ /* do reset below */ }
-		else // everything matched
+		if (media_player_pt_match(mp, &src_pt, dst_pt)
+				&& ap->ptime == ptime_smp && ap->ptime_us == ptime_us) {
+			codec_handler_update_fmtp(mp->coder.handler, dst_pt);
 			return true;
+		}
 
 		ilogs(transcoding, LOG_DEBUG, "Resetting audio player for new parameters");
 	}

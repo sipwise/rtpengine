@@ -84,6 +84,7 @@ SDP
 	my ($seq, $audio_ssrc, $last_ts, $last_seq) = (100);
 	my $start = clock_gettime(CLOCK_MONOTONIC);
 	my $wrapped = 0;
+	my $opus_frame;
 	for my $burst (0..2) {
 		# Keep the sender clock advancing between bursts. Do not prescribe the
 		# receiver's timestamp offset or compare receive times with RTP timestamps.
@@ -107,6 +108,7 @@ SDP
 			my $p;
 			$sock_b->recv($p, 65535) or die "recv: $!";
 			my ($out_pt, $q, $ts, $ssrc) = unpack('x C n N N', $p);
+			$opus_frame //= substr($p, 12) if $pt == 96;
 			is($out_pt & 0x7f, $pt, "$codec burst $burst: negotiated payload type");
 			$audio_ssrc //= $ssrc;
 			is($ssrc, $audio_ssrc, "$codec burst $burst: speech SSRC");
@@ -155,6 +157,61 @@ SDP
 		rtpe_req('unblock media', $name, {'from-tag' => ft(), flags => ['directional']});
 	}
 	ok($wrapped, 'G.722 timestamps cross the 32-bit boundary with 20 ms increments') if $pt == 9;
+	# Send the first encoded Opus frame back to the PCMU side. Start with
+	# silence so that a late copy of the active frame is easy to identify.
+	if ($pt == 96) {
+		# Drain the other direction until its DTX timer stops.
+		my $end = clock_gettime(CLOCK_MONOTONIC) + 1.4;
+		while (clock_gettime(CLOCK_MONOTONIC) < $end && $sel->can_read(0.1)) {
+			my $discard;
+			$sock_b->recv($discard, 65535) or die "recv: $!";
+		}
+		my $silence = "\xf8\xff\xfe";
+		my $send = sub {
+			my ($i, $payload) = @_;
+			snd($sock_b, $port_a, rtp(96, 3000 + $i, 90000 + 960 * $i, 0x8765, $payload));
+		};
+		my $rx = IO::Select->new($sock_a);
+		my ($first_seq, $first_ts);
+		for my $i (0 .. 4) {
+			$send->($i, $silence);
+			sleep(0.02);
+		}
+		for my $i (0 .. 19) {
+			unless ($rx->can_read(2)) {
+				fail("missing PCMU frame $i after Opus loss");
+				last;
+			}
+			my $p;
+			$sock_a->recv($p, 65535) or die "recv: $!";
+			my ($q, $ts) = unpack('x2 n N', $p);
+			$first_seq //= $q;
+			$first_ts //= $ts;
+			is(($q - $first_seq) & 0xffff, $i, "PCMU sequence at $i");
+			is(($ts - $first_ts) & 0xffffffff, $i * 160, "PCMU timestamp at $i");
+			my $quiet = substr($p, 12) =~ /\A[\x7f\xff]{160}\z/;
+			if ($i == 5) {
+				ok($quiet, 'DTX fills the missing Opus frame');
+				# Only the two successors still have a playout slot.
+				$send->(5, $opus_frame);
+				$send->(6, $silence);
+				$send->(7, $opus_frame);
+			}
+			ok($quiet, 'late Opus original is not replayed') if $i == 6;
+			ok(!$quiet, 'active Opus frame kept its slot') if $i == 7;
+			if ($i == 8) {
+				# Keep the delay increase. Dropping every original without
+				# compensating for underflow would generate silence forever.
+				my $resume = clock_gettime(CLOCK_MONOTONIC) + 0.008;
+				for my $j (8 .. 19) {
+					my $wait = $resume + ($j - 8) * 0.02 - clock_gettime(CLOCK_MONOTONIC);
+					sleep($wait) if $wait > 0;
+					$send->($j, $opus_frame);
+				}
+			}
+			ok(!$quiet, 'Opus resumes after a sustained delay increase') if $i == 19;
+		}
+	}
 	rtpe_req('delete', $name, {'from-tag' => ft()});
 }
 
