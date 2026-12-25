@@ -1686,11 +1686,16 @@ The following keys are understood:
 	Recovery requires a nonzero `--dtx-delay` and synchronous transcoding.
 	See [Opus packet loss recovery](transcoding.md#opus-packet-loss-recovery).
 
-	With a DRED-enabled libopus 1.6 build, this option also enables
+	With DRED-enabled libopus 1.6 or 1.6.1, this option also enables
 	[Opus DRED signalling](transcoding.md#opus-dred-signalling) on the
-	transcoded leg. A peer can lower the transmit limit with
-	`ext32-dred-duration` in an offer, answer or re-offer. A missing limit
-	keeps the configured value for peers configured out of band. Remote
+	transcoded leg using experimental ID 126, version 12. An explicit
+	receive list without 126 disables transmission of DRED. A peer can
+	lower the transmit limit with `ext126-dred-duration` or the draft
+	spelling `ext32-dred-duration` in an offer, answer or re-offer. A missing limit
+	keeps the configured value for peers configured out of band. On
+	libopus 1.5 and unrecognised versions, any extension list or DRED
+	duration (including `sprop-` parameters) disables DRED transmission
+	because ID 126 alone cannot establish model compatibility. Remote
 	SDP alone cannot enable the local codec option. An invalid local value
 	or unsupported encoder control leaves DRED disabled.
 

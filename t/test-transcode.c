@@ -440,6 +440,10 @@ static void dtmf(const char *s) {
 #endif
 #define AMR_WB_payload_noe "\xf1\xfc\xc1\x82\x04\x1d\xcc\x88\xc8\x34\xd4\x18\x84\xb1\xdf\x38\xba\xa1\x03\x9b\xbd\x13\x79\x1f\xf2\x53\x33\x16\x17\x7b\x73\x17\x5f\x1b\x05\x1f\x70" // bandwidth efficient
 
+#ifdef OPUS_SET_DRED_DURATION
+static int test_opus_dred_decoder(void);
+#endif
+
 static encoder_t *new_opus_encoder(str spec, int rate) {
 	rtp_payload_type pt = {0};
 	bool parsed = codec_parse_payload_type(&pt, &spec);
@@ -484,11 +488,15 @@ static rtp_payload_type opus_peer(str fmtp) {
 }
 
 static void test_opus_dred_sdp(void) {
-	rtp_payload_type pt = opus_peer(STR_CONST("useinbandfec=1; extensions=3,32; sprop-extensions=32; "
-				"ext32-dred-duration=80; sprop-ext32-dred-duration=40"));
+	rtp_payload_type pt = opus_peer(STR_CONST("useinbandfec=1; extensions=3,126; sprop-extensions=126; "
+				"ext126-dred-duration=80; sprop-ext126-dred-duration=40"));
 	codec_def_t *def = pt.codec_def;
 	g_autoptr(GString) relay = def->format_print(&pt);
 	assert(!strcmp(relay->str, pt.format_parameters.s));
+	rtp_payload_type mixed = opus_peer(STR_CONST("Extensions=32,126; sprop-extensions=32; "
+				"ext32-dred-duration=40; Ext126-DRED-Duration=80; sprop-ext32-dred-duration=200"));
+	g_autoptr(GString) passthrough = def->format_print(&mixed);
+	assert(!strcmp(passthrough->str, mixed.format_parameters.s));
 
 	// An offer cannot turn on DRED on an unconfigured transcoder.
 	rtp_payload_type src = { .channels = 1 };
@@ -499,48 +507,129 @@ static void test_opus_dred_sdp(void) {
 	pt.codec_opts = STR_CONST("packet_loss=25;dred_duration=200");
 	pt.can_recover = true;
 	g_autoptr(GString) answer = def->format_print(&pt);
+	rtp_payload_type offer = opus_peer(STR_CONST(""));
+	offer.format.parsed.opus.local_offer = true;
+	offer.codec_opts = pt.codec_opts;
+	offer.can_recover = true;
+	g_autoptr(GString) initial = def->format_print(&offer);
 #ifdef OPUS_SET_DRED_DURATION
-	if (opus_dred_get_size() && !g_str_has_prefix(opus_get_version_string(), "libopus 1.5")) {
-		assert(strstr(answer->str, "extensions=32; ext32-dred-duration=200"));
-		assert(strstr(answer->str, "sprop-extensions=32; sprop-ext32-dred-duration=80"));
+	// Use a real packet from the manual mode as the reference instead
+	// of copying the production version check into the test.
+	if (test_opus_dred_decoder() == 12) {
+		assert(strstr(initial->str, "extensions=126; ext126-dred-duration=200"));
+		assert(strstr(initial->str, "sprop-extensions=126; sprop-ext126-dred-duration=200"));
+		assert(strstr(answer->str, "; extensions=126; ext126-dred-duration=200"));
+		assert(strstr(answer->str, "sprop-extensions=126; sprop-ext126-dred-duration=80"));
+		assert(!strstr(answer->str, "ext32-") && !strstr(answer->str, "extensions=32"));
 		pt.can_recover = false;
 		g_autoptr(GString) tx = def->format_print(&pt);
-		assert(!strstr(tx->str, "ext32-dred-duration=200"));
-		assert(strstr(tx->str, "sprop-ext32-dred-duration=80"));
+		assert(!strstr(tx->str, "; extensions=") && !strstr(tx->str, "; ext126-"));
+		assert(strstr(tx->str, "sprop-ext126-dred-duration=80"));
+		rtp_payload_type other = opus_peer(STR_CONST("extensions=32; sprop-extensions=126; "
+					"ext32-dred-duration=200"));
+		other.codec_opts = pt.codec_opts;
+		other.can_recover = true;
+		def->format_answer(&other, &src);
+		g_autoptr(GString) rx = def->format_print(&other);
+		assert(strstr(rx->str, "extensions=126; ext126-dred-duration=200"));
+		assert(!strstr(rx->str, "sprop-extensions") && !strstr(rx->str, "sprop-ext126-"));
 		return;
 	}
 #endif
 	assert(!strstr(answer->str, "dred") && !strstr(answer->str, "extensions"));
+	assert(!strstr(initial->str, "dred") && !strstr(initial->str, "extensions"));
 }
 
 #ifdef OPUS_SET_DRED_DURATION
+// Inspect the single 20 ms frame emitted by this test independently of
+// opus_dred_parse(). Both ends using the same codec can mask an SDP mismatch.
+static int dred_version_offset(const uint8_t *p, int size) {
+	assert(size > 5 && (p[0] & 3) == 3 && (p[1] & 0x7f) == 0x41);
+	int pad = 0, pos = 2;
+	while (pos < size && p[pos] == 255) {
+		pad += 254;
+		pos++;
+	}
+	assert(pos < size);
+	pad += p[pos++];
+	assert(pad >= 4 && pad <= size - pos);
+	pos = size - pad;
+	while (pos < size && p[pos] == 1)
+		pos++;
+	assert(pos < size && (p[pos] >> 1) == 126);
+	if (p[pos++] & 1) {
+		while (pos < size && p[pos] == 255)
+			pos++;
+		pos++;
+	}
+	assert(pos + 2 < size && p[pos] == 'D');
+	return pos + 1;
+}
+
 static void test_opus_dred_limits(void) {
-	if (!opus_dred_get_size() || g_str_has_prefix(opus_get_version_string(), "libopus 1.5"))
+	if (!opus_dred_get_size())
 		return;
 	rtp_payload_type pt = opus_peer(STR_CONST(""));
 	pt.codec_opts = STR_CONST("packet_loss=25;dred_duration=200");
 	rtp_payload_type src = { .channels = 1 };
 	pt.codec_def->format_answer(&pt, &src);
-	encoder_t *enc = new_opus_encoder(STR_CONST("opus/48000/2/64000/20//packet_loss=25;dred_duration=200"), 8000);
+	g_autoptr(GString) answer = pt.codec_def->format_print(&pt);
+	bool d12 = strstr(answer->str, "sprop-extensions=126");
+	// 1.5.2 emits no DRED for the 8 kHz fixture. Use its wideband
+	// encoder to verify the return to out-of-band operation.
+	encoder_t *enc = d12
+		? new_opus_encoder(STR_CONST("opus/48000/2/64000/20//packet_loss=25;dred_duration=200"), 8000)
+		: new_opus_encoder(STR_CONST("opus/48000/2/36000/20//packet_loss=25;dred_duration=200"), 16000);
 	const codec_type_t *type = pt.codec_def->codec_type;
+	type->encoder_update(enc, &pt);
 	uint32_t seed = 42;
 	// Reuse one encoder. The actual history, including any DRED offset,
 	// must be within the limit, even across a pause in the input.
 	const struct { str fmtp; int limit; } cases[] = {
+		{ STR_CONST("sprop-extensions=32"), 200 },
+		{ STR_CONST("sprop-extensions=126;sprop-ext126-dred-duration=0"), 200 },
+		{ STR_CONST("sprop-ext126-dred-duration=40"), 200 },
 		{ STR_CONST("ext32-dred-duration=200;sprop-ext32-dred-duration=40"), 200 },
 		{ STR_CONST("ext32-dred-duration=40;ext32-dred-duration=200"), 40 },
 		{ STR_CONST("ext32-dred-duration=0"), 0 },
-		{ STR_CONST("extensions=3,32;ext32-dred-duration=85"), 85 },
+		{ STR_CONST("extensions=126;ext126-dred-duration=200"), 200 },
+		{ STR_CONST("extensions=32;ext32-dred-duration=200"), 0 },
+		{ STR_CONST("extensions=126;ext126-dred-duration=200"), 200 },
+		{ STR_CONST("extensions=32,126;ext126-dred-duration=85"), 85 },
+		{ STR_CONST("extensions=126;ext32-dred-duration=80"), 80 },
+		{ STR_CONST("extensions=126;ext126-dred-duration=200;ext32-dred-duration=40"), 40 },
+		{ STR_CONST("extensions=126;ext126-dred-duration=0;ext126-dred-duration=200"), 0 },
+		{ STR_CONST("extensions=3,126;ext126-dred-duration=80ms"), 0 },
+		{ STR_CONST("extensions=126;extensions=32;extensions=126"), 0 },
+		{ STR_CONST("Extensions=32;Ext32-Dred-Duration=200"), 0 },
+		{ STR_CONST("EXTENSIONS=126;Ext126-Dred-Duration=0"), 0 },
+		{ STR_CONST("EXTENSIONS=126;ext126-dred-duration=200;EXT32-DRED-DURATION=80"), 80 },
+		{ STR_CONST("extensions=126,128"), 0 },
+		{ STR_CONST("extensions=126,"), 0 },
+		{ STR_CONST("extensions=126; sprop-extensions=32; sprop-ext126-dred-duration=0"), 200 },
 		{ STR_CONST("extensions=3,4;ext32-dred-duration=200"), 0 },
 		{ STR_CONST("ext32-dred-duration=4294967376"), 0 },
 		{ STR_CONST("ext32-dred-duration=80ms"), 0 },
 		{ STR_CONST("ext32-dred-duration=10"), 10 },
 		{ STR_CONST("sprop-ext32-dred-duration=40"), 200 },
+		{ STR_CONST(""), 200 },
 	};
+	int err;
+	OpusDREDDecoder *parser = opus_dred_decoder_create(&err);
+	assert(parser && !err);
+	OpusDRED *dred = opus_dred_alloc(&err);
+	assert(dred && !err);
 	for (unsigned int i = 0; i < G_N_ELEMENTS(cases); i++) {
 		rtp_payload_type next = opus_peer(cases[i].fmtp);
-		if (type->format_update(&pt, &next))
+		bool update = type->format_update(&pt, &next);
+		if (d12 && i == 0)
+			assert(!update);
+		if (update)
 			type->encoder_update(enc, &pt);
+		int limit = d12 || !cases[i].fmtp.len ? cases[i].limit : 0;
+		opus_int32 duration;
+		int status = opus_encoder_ctl(enc->opus, OPUS_GET_DRED_DURATION(&duration));
+		assert(status == OPUS_OK && !!duration == !!limit);
 		bool sent = false;
 		for (unsigned int k = 0; k < 48; k++) {
 			AVFrame *frame = enc->frame;
@@ -553,15 +642,20 @@ static void test_opus_dred_limits(void) {
 			assert(ret == 0);
 			AVPacket *pkt = enc->avpkt;
 			assert(opus_packet_get_nb_samples(pkt->data, pkt->size, 8000) == 160);
-			__auto_type d = &enc->codec_options.opus;
-			int age = opus_dred_parse(d->decoder, d->dred, pkt->data, pkt->size, 8320, 8000, NULL, 1);
-			assert(age >= 0 && age <= cases[i].limit * 8);
+			int age = opus_dred_parse(parser, dred, pkt->data, pkt->size, 8320, 8000, NULL, 1);
+			assert(age >= 0);
+			if (d12 || !limit)
+				assert(age <= limit * 8);
+			if (age > 0 && d12)
+				assert(pkt->data[dred_version_offset(pkt->data, pkt->size)] == 12);
 			sent |= age > 0;
 			av_packet_unref(pkt);
 		}
-		if (cases[i].limit >= 80)
+		if (limit >= 80)
 			assert(sent);
 	}
+	opus_dred_free(dred);
+	opus_dred_decoder_destroy(parser);
 	encoder_free(enc);
 }
 #endif
@@ -619,7 +713,7 @@ static void test_opus_silence_dtx(const str *opts) {
 }
 
 #ifdef OPUS_SET_DRED_DURATION
-static void test_opus_dred_decoder(void) {
+static int test_opus_dred_decoder(void) {
 	const format_t opus_fmt = { .clockrate = 48000, .channels = 2 };
 	const format_t pcm_fmt = { .clockrate = 8000, .channels = 1, .format = AV_SAMPLE_FMT_S16 };
 	codec_def_t *def = codec_find(&STR_CONST("opus"), MT_AUDIO);
@@ -628,7 +722,11 @@ static void test_opus_dred_decoder(void) {
 	decoder_close(dec);
 
 	dec = decoder_new_fmtp(def, &opus_fmt, 20, &pcm_fmt, NULL, NULL, &STR_CONST("dred_duration=200"));
-	assert(dec && dec->recover);
+	assert(dec && !!dec->recover == !!opus_dred_get_size());
+	if (!dec->recover) {
+		decoder_close(dec);
+		return 0;
+	}
 
 	// A wideband Opus sender and a narrowband PCMA receiver.
 	encoder_t *enc = new_opus_encoder(STR_CONST("opus/48000/2/36000/20//packet_loss=25;dred_duration=200"), 16000);
@@ -643,8 +741,7 @@ static void test_opus_dred_decoder(void) {
 	next.payload = &silence;
 	bool recovered = dec->recover(dec, &next, 20, &frames);
 	assert(!recovered && !frames.length);
-	if (ret == OPUS_UNIMPLEMENTED || !dec->recover)
-		goto out;
+	assert(ret == OPUS_OK && dec->recover);
 
 	// Feed 20 ms frames, omitting two consecutive packets. The timer must
 	// emit one frame per tick and decode the queued packet normally afterwards.
@@ -666,6 +763,14 @@ static void test_opus_dred_decoder(void) {
 	}
 	assert(count == 20);
 	next.payload = &data;
+	// The same extension ID with another model prefix must fall back
+	// to ordinary DTX. Only the test fixture's version byte changes.
+	int pos = dred_version_offset(packet, data.len);
+	int version = packet[pos];
+	packet[pos] = version == 12 ? 10 : 12;
+	recovered = dec->recover(dec, &next, 20, &frames);
+	assert(!recovered && !frames.length);
+	packet[pos] = version;
 	next.offset_ms = 220;
 	recovered = dec->recover(dec, &next, 20, &frames);
 	assert(!recovered && !frames.length);
@@ -677,9 +782,9 @@ static void test_opus_dred_decoder(void) {
 	}
 	ret = decoder_input_data(dec, &data, 22 * 960, false, check_opus_frame, &count, NULL);
 	assert(ret == 0 && count == 23);
-out:
 	encoder_free(enc);
 	decoder_close(dec);
+	return version;
 }
 #endif
 
@@ -714,7 +819,6 @@ int main(void) {
 	test_opus_silence_dtx(&STR_CONST("dred_duration=200"));
 #ifdef OPUS_SET_DRED_DURATION
 	test_opus_dred_limits();
-	test_opus_dred_decoder();
 #endif
 
 	// plain

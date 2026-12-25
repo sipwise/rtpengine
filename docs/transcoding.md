@@ -83,9 +83,22 @@ decoding and external codec chains do not use this recovery path.
 
 ### Opus DRED signalling
 
-With `dred_duration` enabled, the native Opus transcoder uses the optional
-SDP parameters from [Opus DRED, draft 07, section 5](https://datatracker.ietf.org/doc/html/draft-ietf-mlcodec-opus-dred-07#section-5)
-and [Opus extensions, draft 07, section 3](https://datatracker.ietf.org/doc/draft-ietf-mlcodec-opus-extension/07/).
+With `dred_duration` enabled, the native Opus transcoder advertises the
+experimental bitstream used by DRED-enabled libopus 1.6 and 1.6.1.
+[Opus DRED, draft 07, section 5](https://datatracker.ietf.org/doc/html/draft-ietf-mlcodec-opus-dred-07#section-5)
+proposes ID 32 and specifies temporary ID 126 with a two-byte prefix
+(`0x44 0x0c`) during experimentation. The extension number is part of
+the Opus payload. It is independent of the RTP payload type and header
+extensions.
+
+The draft names the duration parameters with `ext32`. For this
+experimental profile, rtpengine uses ID 126 in the SDP lists and in the
+`extN` parameter names, following the naming convention in
+[Opus extensions, draft 07, section 3](https://datatracker.ietf.org/doc/draft-ietf-mlcodec-opus-extension/07/).
+The `ext126` names are an interim convention. Verify that the peer
+understands the same version of the experiment before enabling it.
+ID 126 alone does not identify the model version.
+
 For an Opus endpoint originating the offer, apply the local policy to the
 offered codec with `set` when adding PCMA.
 
@@ -96,23 +109,30 @@ offered codec with `set` when adding PCMA.
 For example, the Opus peer may send the following format parameters.
 
 ```sdp
-a=fmtp:111 extensions=32;ext32-dred-duration=80;sprop-extensions=32;sprop-ext32-dred-duration=200
+a=fmtp:111 extensions=126;ext126-dred-duration=80;sprop-extensions=126;sprop-ext126-dred-duration=200
 ```
 
-* The peer's `ext32-dred-duration` limits the history sent **to** that
+* The peer's `ext126-dred-duration` limits the history sent **to** that
   peer to 80 ms. The local encoder uses the lower of this limit and its
   configured 200 ms. A re-offer can change this limit on the same payload
   type without resetting the RTP clock.
-* The peer's `sprop-ext32-dred-duration` describes what it may send **to
-  rtpengine**. The local recovery window remains 200 ms. The generated
-  answer can therefore advertise 200 ms for reception and 80 ms for
-  transmission. Receive support is advertised only with synchronous
+* The peer's `sprop-ext126-dred-duration` describes what it may send **to
+  rtpengine**. On a compatible build, changing only `sprop-extensions` or
+  `sprop-ext126-dred-duration` leaves the encoder settings unchanged,
+  even if the new sender duration is zero. The local recovery window
+  remains 200 ms. The generated answer can therefore advertise 200 ms
+  for reception and 80 ms for transmission. Receive support is advertised
+  only with synchronous
   DTX lookahead and no configured DTX comfort noise.
 * A zero, malformed or sub-10 ms receive limit disables sending DRED.
-  Repeated limits use the smallest value. A receiver extension list that
-  excludes ID 32 also disables sending it. If both declarations are absent,
-  the explicit local setting still applies for out-of-band deployments.
-  Only enable it for known compatible peers.
+  The draft spelling `ext32-dred-duration` is also honoured as an upper
+  bound. Repeated or mixed limits use the smallest value.
+* If the peer supplies an `extensions` list, it must include 126.
+  A malformed list or a list containing only 32 disables transmission of
+  this experimental extension. The ordinary Opus stream continues.
+  The opposite direction is independent. Without a receiver list, the
+  explicit local setting still applies for out-of-band deployments,
+  subject to any supplied receive limit.
 
 The encoder stores redundancy in blocks. The actual history may be shorter
 than the signalled maximum. After encoding, rtpengine checks the oldest
@@ -120,9 +140,21 @@ sample offset without synthesising audio. If it exceeds the limit, the
 packet is sent with plain padding, preserving the primary audio and in-band
 FEC. A 40 ms maximum can leave less than one complete 20 ms frame.
 
-The draft uses ID 32 in the SDP names. Libopus 1.6.1 uses temporary
-extension ID 126 with experimental version 12 inside Opus packets.
-Libopus 1.5 uses a different model and does not advertise these capabilities.
+The public libopus API does not expose a wire format selector. Local
+advertisement requires a DRED-enabled build reporting libopus 1.6 or
+1.6.1, including their fixed-point variants. Custom builds must use the
+same bitstream as the corresponding release.
+
+Libopus 1.5 uses ID 126 with prefix `0x44 0x0a` (D10), incompatible with
+`0x44 0x0c` (D12). On 1.5 and unrecognised versions, rtpengine omits local
+DRED declarations. Either an extension list or a DRED duration from the peer,
+including sender-only `sprop-` parameters, disables DRED transmission on
+these builds. Manual DRED then requires compatible endpoints configured
+out of band with those parameters absent. A mismatched model prefix
+cannot recover a lost frame. The normal DTX fallback still applies.
+
+With old headers or DRED disabled at build time, rtpengine continues
+ordinary Opus transcoding without advertising local DRED support.
 Opus passthrough forwards the endpoints' DRED parameters and leaves the
 encoded media untouched. The endpoints enforce their own limits in this case.
 
