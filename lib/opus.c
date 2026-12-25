@@ -54,6 +54,103 @@ static void opus_init(struct rtp_payload_type *pt) {
 	ilog(LOG_DEBUG, "Using default bitrate of %i bps for %i-channel Opus", pt->bitrate, pt->channels);
 }
 
+static int opus_dred_duration(const str *val) {
+	long ms = str_to_l(val, -1);
+	if (ms < 0 || ms > 1040 || ms % 10 || str_chr(val, '\0')) {
+		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Invalid Opus dred_duration (expected 0 to 1040 ms in steps of 10)");
+		return 0;
+	}
+	return ms;
+}
+
+static AVFrame *opus_frame(decoder_t *dec, int samples) {
+	AVFrame *frame = av_frame_alloc();
+	frame->nb_samples = samples;
+	frame->format = AV_SAMPLE_FMT_S16;
+	frame->sample_rate = dec->in_format.clockrate;
+	DEF_CH_LAYOUT(&frame->CH_LAYOUT, dec->in_format.channels);
+	frame->pts = dec->pts;
+	if (av_frame_get_buffer(frame, 0) < 0)
+		abort();
+	return frame;
+}
+
+// Native libopus has no AVPacket to supply the generic silence generator's
+// timestamp. Use the same decoder clock and PTS as a received Opus frame.
+static int libopus_silence(decoder_t *dec, frame_q *out, int ptime) {
+	if (ptime <= 0 || ptime > 120)
+		return -1;
+
+	AVFrame *frame = opus_frame(dec, ptime * dec->in_format.clockrate / 1000);
+	av_samples_set_silence(frame->extended_data, 0, frame->nb_samples,
+			dec->in_format.channels, frame->format);
+	t_queue_push_tail(out, frame);
+	return 0;
+}
+
+static const dtx_method_t dtx_method_opus_silence = {
+	.method_id = DTX_SILENCE,
+	.do_dtx = libopus_silence,
+	.discard_late = true,
+};
+
+#ifdef OPUS_SET_DRED_DURATION
+static void libopus_set_dec_opts(str *key, str *val, void *p) {
+	decoder_t *dec = p;
+	if (!str_cmp(key, "dred_duration"))
+		dec->codec_options.opus.duration = opus_dred_duration(val);
+}
+
+static bool libopus_recover(decoder_t *dec, struct decoder_lookahead *next, int ptime, frame_q *out) {
+	__auto_type d = &dec->codec_options.opus;
+	if (ptime <= 0 || ptime > 120 || ptime % 5 || next->offset_ms < ptime || next->offset_ms > d->duration)
+		return false;
+
+	// Allocate the per-stream models and scratch space only on the first loss.
+	if (!d->decoder) {
+		int err;
+		d->decoder = opus_dred_decoder_create(&err);
+		if (d->decoder)
+			d->dred = opus_dred_alloc(&err);
+		if (!d->dred) {
+			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Cannot initialise Opus DRED: %s", opus_strerror(err));
+			dec->recover = NULL;
+			return false;
+		}
+	}
+
+	// libopus measures offsets at the decoder rate, not the RTP clock rate.
+	int rate = dec->in_format.clockrate;
+	int samples = ptime * rate / 1000;
+	int offset = next->offset_ms * rate / 1000;
+	// Parse once per burst. Read an extra 40 ms block so a nonzero DRED
+	// alignment offset cannot truncate the oldest requested frame.
+	if (!d->packet || str_cmp_str(d->packet, next->payload)) {
+		g_clear_pointer(&d->packet, str_free);
+		d->packet = g_steal_pointer(&next->payload);
+		d->coverage = opus_dred_parse(d->decoder, d->dred, (const unsigned char *) d->packet->s,
+				d->packet->len, offset + rate / 25, rate, &d->end, 0);
+		if (d->coverage == OPUS_UNIMPLEMENTED) {
+			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Opus DRED decoding unavailable");
+			dec->recover = NULL;
+			return false;
+		}
+	}
+	if (d->coverage < offset || d->end > offset - samples)
+		return false;
+
+	AVFrame *frame = opus_frame(dec, samples);
+	int ret = opus_decoder_dred_decode(dec->opus, d->dred, offset, (int16_t *) frame->data[0], samples);
+	if (ret != samples) {
+		av_frame_free(&frame);
+		return false;
+	}
+	ilog(LOG_DEBUG, "Recovered Opus frame from DRED at offset %u ms", next->offset_ms);
+	t_queue_push_tail(out, frame);
+	return true;
+}
+#endif
+
 static const char *libopus_decoder_init(decoder_t *dec, const str *extra_opts) {
 	if (dec->in_format.channels != 1 && dec->in_format.channels != 2)
 		return "invalid number of channels";
@@ -75,22 +172,31 @@ static const char *libopus_decoder_init(decoder_t *dec, const str *extra_opts) {
 		return "failed to alloc codec context";
 	}
 
+#ifdef OPUS_SET_DRED_DURATION
+	codeclib_key_value_parse(extra_opts, libopus_set_dec_opts, dec);
+	if (dec->codec_options.opus.duration)
+		dec->recover = libopus_recover;
+#endif
 	return NULL;
 }
 static void libopus_decoder_close(decoder_t *dec) {
+#ifdef OPUS_SET_DRED_DURATION
+	__auto_type d = &dec->codec_options.opus;
+	g_clear_pointer(&d->packet, str_free);
+	if (d->dred)
+		opus_dred_free(d->dred);
+	if (d->decoder)
+		opus_dred_decoder_destroy(d->decoder);
+#endif
 	opus_decoder_destroy(dec->opus);
 }
 static int libopus_decoder_input(decoder_t *dec, const str *data, frame_q *out, bool mark) {
+#ifdef OPUS_SET_DRED_DURATION
+	g_clear_pointer(&dec->codec_options.opus.packet, str_free);
+#endif
 	// get frame with buffer large enough for the max: an Opus packet can
 	// carry up to 120 ms of audio, at whatever rate the decoder runs at
-	AVFrame *frame = av_frame_alloc();
-	frame->nb_samples = dec->in_format.clockrate * 120 / 1000;
-	frame->format = AV_SAMPLE_FMT_S16;
-	frame->sample_rate = dec->in_format.clockrate;
-	DEF_CH_LAYOUT(&frame->CH_LAYOUT, dec->in_format.channels);
-	frame->pts = dec->pts;
-	if (av_frame_get_buffer(frame, 0) < 0)
-		abort();
+	AVFrame *frame = opus_frame(dec, dec->in_format.clockrate * 120 / 1000);
 
 	int ret = opus_decode(dec->opus, (unsigned char *) data->s, data->len,
 			(int16_t *) frame->extended_data[0], frame->nb_samples, 0);
@@ -111,6 +217,7 @@ struct libopus_encoder_options {
 	int vbr_constraint;
 	int pl;
 	int application;
+	int dred_duration;
 };
 static void libopus_set_enc_opts(str *key, str *val, void *p) {
 	struct libopus_encoder_options *opts = p;
@@ -152,6 +259,9 @@ static void libopus_set_enc_opts(str *key, str *val, void *p) {
 		case CSH_LOOKUP("packet_loss"):
 		case CSH_LOOKUP("packet loss"):
 			opts->pl = str_to_i(val, -1);
+			break;
+		case CSH_LOOKUP("dred_duration"):
+			opts->dred_duration = opus_dred_duration(val);
 			break;
 		default:
 			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Unknown Opus encoder option encountered: '"
@@ -219,6 +329,18 @@ static const char *libopus_encoder_init(encoder_t *enc, const str *extra_opts) {
 	if (err != OPUS_OK)
 		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Failed to set Opus FEC to %i': %s",
 				enc->format_options.opus.fec_send >= 0, opus_strerror(err));
+
+	if (opts.dred_duration) {
+#ifdef OPUS_SET_DRED_DURATION
+		// libopus takes a count of 10 ms frames.
+		err = opus_encoder_ctl(enc->opus, OPUS_SET_DRED_DURATION(opts.dred_duration / 10));
+#else
+		err = OPUS_UNIMPLEMENTED;
+#endif
+		if (err != OPUS_OK)
+			ilog(LOG_WARN | LOG_FLAG_LIMIT, "Failed to set Opus DRED duration to %i ms: %s",
+					opts.dred_duration, opus_strerror(err));
+	}
 
 	return NULL;
 }
@@ -459,7 +581,7 @@ static const codec_def_t opus = {
 	.select_encoder_format = opus_select_encoder_format,
 	.select_decoder_format = opus_select_decoder_format,
 	.dtx_methods = {
-		[DTX_SILENCE] = &dtx_method_silence,
+		[DTX_SILENCE] = &dtx_method_opus_silence,
 		[DTX_CN] = &dtx_method_cn,
 	},
 	.support_encoding = 1,
