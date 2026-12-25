@@ -169,7 +169,7 @@ union codec_options_u {
 		OpusDRED *dred;
 		str *packet;
 		int coverage, end;
-		unsigned int duration;
+		unsigned int duration, max_duration;
 	} opus;
 #endif
 

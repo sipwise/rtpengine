@@ -122,8 +122,9 @@ a=fmtp:111 extensions=126;ext126-dred-duration=80;sprop-extensions=126;sprop-ext
   even if the new sender duration is zero. The local recovery window
   remains 200 ms. The generated answer can therefore advertise 200 ms
   for reception and 80 ms for transmission. Receive support is advertised
-  only with synchronous
-  DTX lookahead and no configured DTX comfort noise.
+  only with synchronous DTX lookahead and no configured DTX comfort noise.
+  With `--dtx-cn-params`, a peer configured out of band can still send
+  compatible redundancy. The decoder tries it before generating comfort noise.
 * A zero, malformed or sub-10 ms receive limit disables sending DRED.
   The draft spelling `ext32-dred-duration` is also honoured as an upper
   bound. Repeated or mixed limits use the smallest value.

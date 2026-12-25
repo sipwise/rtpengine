@@ -76,9 +76,9 @@ union codec_format_options {
 		int fec_send:2;
 
 		// Peer DRED declarations. Zero means absent, -1 means disabled.
-		int dred_recv, dred_send;
+		int dred_recv;
 		int dred_recv_list:2;
-		int dred_send_list:2;
+		bool dred_sender:1; // peer supplied a sender declaration
 		bool local_offer:1;
 		bool local_answer:1;
 

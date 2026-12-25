@@ -89,7 +89,7 @@ static int opus_dred_tx(const union codec_format_options *opts, int local) {
 	__auto_type f = &opts->opus;
 	// With an unknown or incompatible format, allow only a fully
 	// out-of-band setup. Even a sender declaration may refer to D12.
-	if ((f->dred_recv || f->dred_recv_list || f->dred_send || f->dred_send_list)
+	if ((f->dred_recv || f->dred_recv_list || f->dred_sender)
 			&& !opus_dred_sdp_supported())
 		return 0;
 	// For D12, only the peer's receive constraints limit this encoder.
@@ -337,12 +337,9 @@ static bool opus_format_update(struct rtp_payload_type *pt, const struct rtp_pay
 	if (!pt->codec_opts.len)
 		return false;
 	bool same_recv = old->dred_recv == next->dred_recv && old->dred_recv_list == next->dred_recv_list;
-	bool same_send = old->dred_send == next->dred_send && old->dred_send_list == next->dred_send_list;
-	if (same_recv && same_send)
-		return false;
-	old->dred_send = next->dred_send;
-	old->dred_send_list = next->dred_send_list;
-	if (same_recv && opus_dred_sdp_supported())
+	bool same_sender = old->dred_sender == next->dred_sender;
+	old->dred_sender = next->dred_sender;
+	if (same_recv && (same_sender || opus_dred_sdp_supported()))
 		return false;
 	old->dred_recv = next->dred_recv;
 	old->dred_recv_list = next->dred_recv_list;
@@ -350,8 +347,7 @@ static bool opus_format_update(struct rtp_payload_type *pt, const struct rtp_pay
 }
 
 static void libopus_encoder_update(encoder_t *enc, const struct rtp_payload_type *pt) {
-	unsigned int local = 0;
-	codeclib_key_value_parse(&pt->codec_opts, opus_dred_option, &local);
+	unsigned int local = enc->codec_options.opus.max_duration;
 	if (!local)
 		return;
 	enc->format_options = pt->format.parsed;
@@ -424,13 +420,14 @@ static const char *libopus_encoder_init(encoder_t *enc, const str *extra_opts) {
 		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Failed to set Opus FEC to %i': %s",
 				enc->format_options.opus.fec_send >= 0, opus_strerror(err));
 
-	if (opts.dred_duration) {
 #ifdef OPUS_SET_DRED_DURATION
+	enc->codec_options.opus.max_duration = opts.dred_duration;
+	if (opts.dred_duration)
 		opus_configure_dred(enc, opts.dred_duration);
 #else
+	if (opts.dred_duration)
 		ilog(LOG_WARN | LOG_FLAG_LIMIT, "Opus DRED is unavailable");
 #endif
-	}
 
 	return NULL;
 }
@@ -585,21 +582,20 @@ static int opus_dred_list(str val) {
 // Keep parameter matching identical for transcoding and passthrough.
 // Media type parameter names are case-insensitive.
 enum opus_dred_field {
-	DRED_OTHER, DRED_RECV_LIMIT, DRED_SEND_LIMIT, DRED_RECV_LIST, DRED_SEND_LIST,
+	DRED_OTHER, DRED_RECV_LIMIT, DRED_RECV_LIST, DRED_SENDER,
 };
 
 static enum opus_dred_field opus_dred_field(const str *key) {
 	if (!str_casecmp_str(key, &STR_CONST("extensions")))
 		return DRED_RECV_LIST;
-	if (!str_casecmp_str(key, &STR_CONST("sprop-extensions")))
-		return DRED_SEND_LIST;
 	// Also honour the spellings in the draft as conservative upper bounds.
 	if (!str_casecmp_str(key, &STR_CONST("ext" OPUS_DRED_WIRE_ID "-dred-duration"))
 			|| !str_casecmp_str(key, &STR_CONST("ext32-dred-duration")))
 		return DRED_RECV_LIMIT;
-	if (!str_casecmp_str(key, &STR_CONST("sprop-ext" OPUS_DRED_WIRE_ID "-dred-duration"))
+	if (!str_casecmp_str(key, &STR_CONST("sprop-extensions"))
+			|| !str_casecmp_str(key, &STR_CONST("sprop-ext" OPUS_DRED_WIRE_ID "-dred-duration"))
 			|| !str_casecmp_str(key, &STR_CONST("sprop-ext32-dred-duration")))
-		return DRED_SEND_LIMIT;
+		return DRED_SENDER;
 	return DRED_OTHER;
 }
 
@@ -611,15 +607,12 @@ static void opus_parse_format_cb(str *key, str *token, void *data) {
 		case DRED_RECV_LIMIT:
 			o->dred_recv = opus_dred_limit(token, o->dred_recv);
 			return;
-		case DRED_SEND_LIMIT:
-			o->dred_send = opus_dred_limit(token, o->dred_send);
-			return;
 		case DRED_RECV_LIST:
 			if (o->dred_recv_list >= 0)
 				o->dred_recv_list = opus_dred_list(*token);
 			return;
-		case DRED_SEND_LIST:
-			o->dred_send_list = opus_dred_list(*token);
+		case DRED_SENDER:
+			o->dred_sender = true;
 			return;
 		case DRED_OTHER:
 			break;
@@ -683,7 +676,7 @@ static void opus_print_dred(GString *s, const struct rtp_payload_type *p) {
 	}
 
 	// Passthrough must keep both peers' original IDs and parameter names.
-	if (f->dred_recv_list || f->dred_send_list || f->dred_recv || f->dred_send)
+	if (f->dred_recv || f->dred_recv_list || f->dred_sender)
 		codeclib_key_value_parse(&p->format_parameters, opus_relay_dred, s);
 }
 

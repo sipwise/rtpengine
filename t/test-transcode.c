@@ -440,10 +440,6 @@ static void dtmf(const char *s) {
 #endif
 #define AMR_WB_payload_noe "\xf1\xfc\xc1\x82\x04\x1d\xcc\x88\xc8\x34\xd4\x18\x84\xb1\xdf\x38\xba\xa1\x03\x9b\xbd\x13\x79\x1f\xf2\x53\x33\x16\x17\x7b\x73\x17\x5f\x1b\x05\x1f\x70" // bandwidth efficient
 
-#ifdef OPUS_SET_DRED_DURATION
-static int test_opus_dred_decoder(void);
-#endif
-
 static encoder_t *new_opus_encoder(str spec, int rate) {
 	rtp_payload_type pt = {0};
 	bool parsed = codec_parse_payload_type(&pt, &spec);
@@ -487,7 +483,7 @@ static rtp_payload_type opus_peer(str fmtp) {
 	return pt;
 }
 
-static void test_opus_dred_sdp(void) {
+static void test_opus_dred_sdp(bool supported) {
 	rtp_payload_type pt = opus_peer(STR_CONST("useinbandfec=1; extensions=3,126; sprop-extensions=126; "
 				"ext126-dred-duration=80; sprop-ext126-dred-duration=40"));
 	codec_def_t *def = pt.codec_def;
@@ -512,10 +508,7 @@ static void test_opus_dred_sdp(void) {
 	offer.codec_opts = pt.codec_opts;
 	offer.can_recover = true;
 	g_autoptr(GString) initial = def->format_print(&offer);
-#ifdef OPUS_SET_DRED_DURATION
-	// Use a real packet from the manual mode as the reference instead
-	// of copying the production version check into the test.
-	if (test_opus_dred_decoder() == 12) {
+	if (supported) {
 		assert(strstr(initial->str, "extensions=126; ext126-dred-duration=200"));
 		assert(strstr(initial->str, "sprop-extensions=126; sprop-ext126-dred-duration=200"));
 		assert(strstr(answer->str, "; extensions=126; ext126-dred-duration=200"));
@@ -535,7 +528,6 @@ static void test_opus_dred_sdp(void) {
 		assert(!strstr(rx->str, "sprop-extensions") && !strstr(rx->str, "sprop-ext126-"));
 		return;
 	}
-#endif
 	assert(!strstr(answer->str, "dred") && !strstr(answer->str, "extensions"));
 	assert(!strstr(initial->str, "dred") && !strstr(initial->str, "extensions"));
 }
@@ -566,18 +558,16 @@ static int dred_version_offset(const uint8_t *p, int size) {
 	return pos + 1;
 }
 
-static void test_opus_dred_limits(void) {
+static void test_opus_dred_limits(bool supported) {
 	if (!opus_dred_get_size())
 		return;
 	rtp_payload_type pt = opus_peer(STR_CONST(""));
 	pt.codec_opts = STR_CONST("packet_loss=25;dred_duration=200");
 	rtp_payload_type src = { .channels = 1 };
 	pt.codec_def->format_answer(&pt, &src);
-	g_autoptr(GString) answer = pt.codec_def->format_print(&pt);
-	bool d12 = strstr(answer->str, "sprop-extensions=126");
 	// 1.5.2 emits no DRED for the 8 kHz fixture. Use its wideband
 	// encoder to verify the return to out-of-band operation.
-	encoder_t *enc = d12
+	encoder_t *enc = supported
 		? new_opus_encoder(STR_CONST("opus/48000/2/64000/20//packet_loss=25;dred_duration=200"), 8000)
 		: new_opus_encoder(STR_CONST("opus/48000/2/36000/20//packet_loss=25;dred_duration=200"), 16000);
 	const codec_type_t *type = pt.codec_def->codec_type;
@@ -589,6 +579,8 @@ static void test_opus_dred_limits(void) {
 		{ STR_CONST("sprop-extensions=32"), 200 },
 		{ STR_CONST("sprop-extensions=126;sprop-ext126-dred-duration=0"), 200 },
 		{ STR_CONST("sprop-ext126-dred-duration=40"), 200 },
+		{ STR_CONST("sprop-extensions=126"), 200 },
+		{ STR_CONST(""), 200 },
 		{ STR_CONST("ext32-dred-duration=200;sprop-ext32-dred-duration=40"), 200 },
 		{ STR_CONST("ext32-dred-duration=40;ext32-dred-duration=200"), 40 },
 		{ STR_CONST("ext32-dred-duration=0"), 0 },
@@ -622,11 +614,13 @@ static void test_opus_dred_limits(void) {
 	for (unsigned int i = 0; i < G_N_ELEMENTS(cases); i++) {
 		rtp_payload_type next = opus_peer(cases[i].fmtp);
 		bool update = type->format_update(&pt, &next);
-		if (d12 && i == 0)
-			assert(!update);
+		// Changing only the sender declaration must not reset the encoder.
+		// Manual mode on an unknown model changes at the two boundaries.
+		if (i < 5)
+			assert(update == (!supported && (!i || i == 4)));
 		if (update)
 			type->encoder_update(enc, &pt);
-		int limit = d12 || !cases[i].fmtp.len ? cases[i].limit : 0;
+		int limit = supported || !cases[i].fmtp.len ? cases[i].limit : 0;
 		opus_int32 duration;
 		int status = opus_encoder_ctl(enc->opus, OPUS_GET_DRED_DURATION(&duration));
 		assert(status == OPUS_OK && !!duration == !!limit);
@@ -644,9 +638,9 @@ static void test_opus_dred_limits(void) {
 			assert(opus_packet_get_nb_samples(pkt->data, pkt->size, 8000) == 160);
 			int age = opus_dred_parse(parser, dred, pkt->data, pkt->size, 8320, 8000, NULL, 1);
 			assert(age >= 0);
-			if (d12 || !limit)
+			if (supported || !limit)
 				assert(age <= limit * 8);
-			if (age > 0 && d12)
+			if (age > 0 && supported)
 				assert(pkt->data[dred_version_offset(pkt->data, pkt->size)] == 12);
 			sent |= age > 0;
 			av_packet_unref(pkt);
@@ -823,11 +817,23 @@ int main(void) {
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10ms"), 0);
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10\0ms"), 0);
 	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=4294967396"), 0);
-	test_opus_dred_sdp();
+	bool dred_sdp = false;
+#ifdef OPUS_SET_DRED_DURATION
+	// Test the manual wire format once, independently of SDP eligibility.
+	// An unrecognised build can emit D12 without qualifying for signalling.
+	int model = test_opus_dred_decoder();
+	const char *const releases[] = { "libopus 1.6", "libopus 1.6-fixed",
+		"libopus 1.6.1", "libopus 1.6.1-fixed", NULL };
+	if (model && g_strv_contains(releases, opus_get_version_string())) {
+		assert(model == 12);
+		dred_sdp = true;
+	}
+#endif
+	test_opus_dred_sdp(dred_sdp);
 	test_opus_silence_dtx(NULL);
 	test_opus_silence_dtx(&STR_CONST("dred_duration=200"));
 #ifdef OPUS_SET_DRED_DURATION
-	test_opus_dred_limits();
+	test_opus_dred_limits(dred_sdp);
 #endif
 
 	// plain
