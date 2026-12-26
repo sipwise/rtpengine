@@ -156,6 +156,30 @@ at the command line. See the __\-\-config-file__ option below for details.
     In this case, startup of the daemon will fail with an error if this option
     is given.
 
+- __\-\-tc-offload-interfaces=__*IFACE*
+
+    Enable eBPF/TC plaintext UDP forwarding on the given network interface
+    (for example `eth0` or `ens4`) by attaching a TC ingress classifier to it.
+    This option can be given multiple times to attach to multiple interfaces.
+    In the config file, the option can be given only once, with multiple
+    interfaces separated by semicolons. Offload is disabled if no interfaces
+    are given.
+
+    Offload is only used when the nftables kernel module path is unavailable
+    (`table` &lt; 0, or the module/table failed to open). IPv4 only; IPv6 flows
+    stay in userspace. SRTP, ICE, DTLS, and other non-passthrough streams also
+    stay in userspace. Requires a Linux build with libbpf, Linux 5.10+
+    (`bpf_redirect_neigh`), and the capabilities `CAP_BPF` and `CAP_NET_ADMIN`.
+    On kernels before 5.11, BPF maps are charged against `RLIMIT_MEMLOCK`,
+    which may need to be raised. Startup fails if offload was requested but
+    could not be initialized.
+
+- __\-\-tc-offload-object=__*FILE*
+
+    Path to the eBPF object file used for TC offload. Defaults to
+    `/usr/libexec/rtpengine/rtpengine_tc.bpf.o`. Useful to point to the object
+    in the build tree when running uninstalled.
+
 - __\-\-templates=__*STR*
 
     Name of the config file section to contain signalling templates. Requires a
