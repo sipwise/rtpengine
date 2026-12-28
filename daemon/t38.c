@@ -660,7 +660,9 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 			ilog(LOG_DEBUG, "Received secondary IFP packet, len %zu, seq %i", piece.len,
 					seq - 1 - i);
 			up = __make_udptl_packet(&piece, seq - 1 - i);
-			packet_sequencer_insert(&tg->sequencer, &up->p);
+			int dup = packet_sequencer_insert(&tg->sequencer, &up->p);
+			if (dup == -1)
+				__udptl_packet_free(up);
 			up = NULL;
 
 			// can we stop here?
@@ -744,7 +746,9 @@ int t38_gateway_input_udptl(struct t38_gateway *tg, const str *buf) {
 					str rec_str = STR_GS(rec_s);
 					__fec_save(tg, &rec_str, seq_fec);
 					up = __make_udptl_packet(&rec_str, seq_fec);
-					packet_sequencer_insert(&tg->sequencer, &up->p);
+					int dup = packet_sequencer_insert(&tg->sequencer, &up->p);
+					if (dup == -1)
+						__udptl_packet_free(up);
 					up = NULL;
 				}
 
