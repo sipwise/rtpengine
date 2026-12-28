@@ -5879,6 +5879,36 @@ call_t *call_get(const str *callid) {
 }
 
 
+// rtpe_callhash_lock must be held in either R or W
+// return false on error, true with non-empty list on success, true with empty list for retry
+// return queue must be initialised
+static bool calls_try_get(call_q *ret, const str_q *call_ids) {
+	for (auto_iter(l, call_ids->head); l; l = l->next) {
+		const str *callid = l->data;
+
+		__auto_type call = t_hash_table_lookup(rtpe_callhash, callid);
+		if (!call) {
+			call_q_unlock_release(ret);
+			return false;
+		}
+
+		// O(n^2)
+		if (t_queue_find(ret, call))
+			continue;
+
+		if (rwlock_trylock_w(&call->master_lock)) {
+			call_q_unlock_release(ret);
+			return true;
+		}
+
+		obj_hold(call);
+		t_queue_push_tail(ret, call);
+	}
+
+	return true;
+}
+
+
 // list of call IDs must be non empty
 // returns all calls with lock and reference held
 // returns empty list on failure
@@ -5890,41 +5920,14 @@ call_q calls_get(const str_q *call_ids) {
 	if (!call_ids->length)
 		return ret; // empty queue
 
-	while (true) {
+	while (!ret.length) {
 		RWLOCK_R(&rtpe_callhash_lock);
-
-		for (auto_iter(l, call_ids->head); l; l = l->next) {
-			const str *callid = l->data;
-
-			__auto_type call = t_hash_table_lookup(rtpe_callhash, callid);
-			if (!call)
-				goto err;
-
-			// O(n^2)
-			if (t_queue_find(&ret, call))
-				continue;
-
-			if (rwlock_trylock_w(&call->master_lock))
-				goto retry;
-
-			obj_hold(call);
-			t_queue_push_tail(&ret, call);
-		}
-
-		// success
-		break;
-
-retry:
-		call_q_unlock_release(&ret);
+		if (!calls_try_get(&ret, call_ids))
+			return ret;
 	}
 
 	log_info_call(ret.head->data);
-
 	return ret;
-
-err:
-	call_q_unlock_release(&ret);
-	return ret; // empty queue
 }
 
 
