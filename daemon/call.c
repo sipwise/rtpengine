@@ -5384,13 +5384,14 @@ static void __call_cleanup(call_t *c) {
 // rtpe_callhash_lock must be held
 // returns true if call ID was removed
 static bool __remove_call_id_from_hash(str *callid, call_t *c) {
+	str *id_ht;
 	call_t *call_ht = NULL;
-	t_hash_table_steal_extended(rtpe_callhash, callid, NULL, &call_ht);
+	t_hash_table_steal_extended(rtpe_callhash, callid, &id_ht, &call_ht);
 	if (!call_ht)
 		return false;
 	if (call_ht == c)
 		return true;
-	t_hash_table_insert(rtpe_callhash, &call_ht->callid, call_ht);
+	t_hash_table_insert(rtpe_callhash, id_ht, call_ht);
 	return false;
 }
 
@@ -6044,35 +6045,23 @@ static bool call_merge(call_t *call, call_t *call2) {
 	while (call2->callid_aliases.length)
 		t_queue_push_tail(&call->callid_aliases, t_queue_pop_head(&call2->callid_aliases));
 
-	call_q ht_calls = TYPED_GQUEUE_INIT;
+	int refs = 0;
 
 	rwlock_lock_w(&rtpe_callhash_lock);
 
 	for (auto_iter(l, call->callid_aliases.head); l; l = l->next) {
 		str *old_id = l->data;
-		str *id_ht;
-		call_t *call_ht;
-		t_hash_table_steal_extended(rtpe_callhash, old_id, &id_ht, &call_ht);
-		if (call_ht) {
-			if (call_ht != call2) {
-				// already deleted and replace by a different call
-				// (or possibly it's "call")
-				// either way, return it to the table
-				t_hash_table_insert(rtpe_callhash, id_ht, call_ht);
-			}
-			else {
-				// insert a new reference under the old call ID
-				t_hash_table_insert(rtpe_callhash, old_id, obj_get(call));
-				RTPE_GAUGE_DEC(total_sessions);
-				t_queue_push_tail(&ht_calls, call_ht);
-			}
-		} // else: already deleted
+		if (!__remove_call_id_from_hash(old_id, call2))
+			continue;
+		// insert a new reference under the old call ID
+		t_hash_table_insert(rtpe_callhash, old_id, obj_get(call));
+		RTPE_GAUGE_DEC(total_sessions);
+		refs++;
 	}
 
 	rwlock_unlock_w(&rtpe_callhash_lock);
 
-	while (ht_calls.length)
-		obj_put(t_queue_pop_head(&ht_calls));
+	obj_put_n(call2, refs);
 
 	__call_iterator_remove(call2);
 	mqtt_timer_stop(&call2->mqtt_timer);
