@@ -6073,11 +6073,13 @@ static bool call_merge(call_t *call, call_t *call2) {
 
 	obj_put_n(call2, refs);
 
-	__call_iterator_remove(call2);
 	mqtt_timer_stop(&call2->mqtt_timer);
-	__call_cleanup(call2);
 
 	rwlock_unlock_w(&call2->master_lock);
+
+	__call_iterator_remove(call2);
+	__call_cleanup(call2);
+
 	obj_release(call2);
 
 	call_memory_arena_set(call);
