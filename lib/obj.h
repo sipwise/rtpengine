@@ -65,10 +65,10 @@ struct obj {
 #define obj_alloc0_gen(t,a,b)	__obj_alloc(a,b,t,__FILE__,__func__,__LINE__, g_malloc0, g_free)
 #define obj_hold(a)		__obj_hold(&(a)->obj,__FILE__,__func__,__LINE__)
 #define obj_get(a)		((__typeof__(a)) (__obj_get(&(a)->obj,__FILE__,__func__,__LINE__)))
-#define obj_put(a)		__obj_put(&(a)->obj,__FILE__,__func__,__LINE__)
+#define obj_put_n(a,n)		__obj_put_n(&(a)->obj,n,__FILE__,__func__,__LINE__)
 #define obj_hold_o(a)		__obj_hold(a,__FILE__,__func__,__LINE__)
 #define obj_get_o(a)		__obj_get(a,__FILE__,__func__,__LINE__)
-#define obj_put_o(a)		__obj_put(a,__FILE__,__func__,__LINE__)
+#define obj_put_o(a)		__obj_put(a,1,__FILE__,__func__,__LINE__)
 
 INLINE void *__obj_alloc(size_t size, void (*clear_func)(void *),
 		const char *type, const char *file, const char *func, unsigned int line,
@@ -77,7 +77,7 @@ INLINE struct obj *__obj_hold(struct obj *o,
 		const char *file, const char *func, unsigned int line);
 INLINE void *__obj_get(struct obj *o,
 		const char *file, const char *func, unsigned int line);
-INLINE void __obj_put(struct obj *o,
+INLINE void __obj_put_n(struct obj *o, int n,
 		const char *file, const char *func, unsigned int line);
 
 #else
@@ -92,20 +92,21 @@ INLINE void __obj_put(struct obj *o,
 #define obj_alloc0_gen(t,a,b)	__obj_alloc(a,b, g_malloc0, g_free)
 #define obj_hold(a)		__obj_hold(&(a)->obj)
 #define obj_get(a)		((__typeof__(a)) (__obj_get(&(a)->obj)))
-#define obj_put(a)		__obj_put(&(a)->obj)
+#define obj_put_n(a,n)		__obj_put_n(&(a)->obj,n)
 #define obj_hold_o(a)		__obj_hold(a)
 #define obj_get_o(a)		__obj_get(a)
-#define obj_put_o(a)		__obj_put(a)
+#define obj_put_o(a)		__obj_put_n(a,1)
 
 INLINE void *__obj_alloc(size_t size, void (*clear_func)(void *),
 		void *(*alloc_func)(size_t), void (*free_func)(void *));
 INLINE struct obj *__obj_hold(struct obj *o);
 INLINE void *__obj_get(struct obj *o);
-INLINE void __obj_put(struct obj *o);
+INLINE void __obj_put_n(struct obj *o, int n);
 
 #endif
 
 
+#define obj_put(o) obj_put_n(o, 1)
 #define obj_alloc(t,f) obj_alloc_full(t, f, g_malloc, (void (*)(t *)) g_free)
 #define obj_alloc0(t,f) obj_alloc_full(t, f, g_malloc0, (void (*)(t *)) g_free)
 
@@ -193,7 +194,7 @@ INLINE void *__obj_get(struct obj *o
 	);
 }
 
-INLINE void __obj_put(struct obj *o
+INLINE void __obj_put_n(struct obj *o, int n
 #if OBJ_DEBUG
 , const char *file, const char *func, unsigned int line
 #endif
@@ -213,7 +214,7 @@ INLINE void __obj_put(struct obj *o
 	free(syms);
 #endif
 #endif
-	if (atomic_dec(&o->ref) != 1)
+	if (atomic_sub(&o->ref, n) != 1)
 		return;
 	if (o->clear_func)
 		o->clear_func(o);
