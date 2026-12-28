@@ -72,7 +72,7 @@ MODULE_ALIAS("nft-expr-rtpengine");
 
 
 #define MAX_ID 64 /* - 1 */
-#define MAX_SKB_TAIL_ROOM (128 + 20 + 16 + 22)
+#define MAX_SKB_TAIL_ROOM (128 + 20 + 16 + 268) // MKI, auth tags, MID ext
 
 #define MIPF		"%i:%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x:%u"
 #define MIPP(x)		(x).family,		\
