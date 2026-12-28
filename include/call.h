@@ -929,10 +929,15 @@ struct call_media *call_make_transform_media(struct call_monologue *ml, const st
 
 __attribute__((nonnull(1)))
 call_t *call_get(const str *callid);
-__attribute__((nonnull(1)))
-call_q calls_get(const str_q *);
+
+__attribute__((nonnull(1, 2)))
+bool calls_try_get(call_q *ret, const str_q *call_ids);
+
 __attribute__((nonnull(1)))
 call_t *calls_merge(call_q *);
+
+__attribute__((nonnull(1)))
+call_t *calls_get_merge(const str_q *);
 
 
 __attribute__((nonnull(2, 3)))

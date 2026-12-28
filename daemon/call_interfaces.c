@@ -1510,6 +1510,8 @@ static const char *media_block_match(call_t **call, struct call_monologue **mono
 	return NULL;
 }
 
+
+// rtpe_callhash_lock must be held in W and may be released intermittently
 static const char *medias_match(call_q *calls, medias_q *medias,
 		sdp_ng_flags *flags, ng_command_ctx_t *ctx)
 {
@@ -1524,9 +1526,18 @@ static const char *medias_match(call_q *calls, medias_q *medias,
 	if (flags->to_call_id.len)
 		t_queue_push_tail(&call_ids, &flags->to_call_id);
 
-	*calls = calls_get(&call_ids);
-	if (!calls->length)
-		return "Unknown call-ID(s)";
+	while (true) {
+		bool ok = calls_try_get(calls, &call_ids);
+		if (!ok)
+			return "Unknown call-ID(s)";
+
+		if (calls->length)
+			break; // done
+
+		// toggle lock and try again
+		rwlock_unlock_w(&rtpe_callhash_lock);
+		rwlock_lock_w(&rtpe_callhash_lock);
+	}
 
 	call_t *call = calls->head->data;
 
@@ -2272,9 +2283,12 @@ const char *call_subscribe_request_ng(ng_command_ctx_t *ctx) {
 	const ng_parser_t *parser = ctx->parser_ctx.parser;
 
 	/* get source monologue */
-	err = medias_match(&calls, &mq, &flags, ctx);
-	if (err)
-		return err;
+	{
+		RWLOCK_W(&rtpe_callhash_lock);
+		err = medias_match(&calls, &mq, &flags, ctx);
+		if (err)
+			return err;
+	}
 
 	if (flags.sdp.len)
 		ilog(LOG_INFO, "Subscribe-request with SDP received - ignoring SDP");
@@ -2483,11 +2497,7 @@ static const char *call_inject_common(ng_command_ctx_t *ctx, sdp_ng_flags *flags
 	t_queue_push_tail(&call_ids, &flags->call_id);
 	t_queue_push_tail(&call_ids, &flags->source_call_id);
 
-	g_auto(call_q) calls = calls_get(&call_ids);
-	if (!calls.length)
-		return "Unknown call-ID(s)";
-
-	*call = calls_merge(&calls);
+	*call = calls_get_merge(&call_ids);
 	if (!*call)
 		return "Failed to merge two calls into one";
 
@@ -2547,17 +2557,21 @@ const char *call_connect_ng(ng_command_ctx_t *ctx) {
 	g_auto(sdp_ng_flags) flags;
 	g_auto(call_q) calls = TYPED_GQUEUE_INIT;
 	g_auto(medias_q) medias = TYPED_GQUEUE_INIT;
+	g_autoptr(call_t) call = NULL;
 
-	const char *err = medias_match(&calls, &medias, &flags, ctx);
-	if (err)
-		return err;
+	{
+		RWLOCK_W(&rtpe_callhash_lock);
+		const char *err = medias_match(&calls, &medias, &flags, ctx);
+		if (err)
+			return err;
 
-	if (!flags.to_tag.s)
-		return "No to-tag in message";
+		if (!flags.to_tag.s)
+			return "No to-tag in message";
 
-	g_autoptr(call_t) call = calls_merge(&calls);
-	if (!call)
-		return "Failed to merge two calls into one (tag collision)";
+		call = calls_merge(&calls);
+		if (!call)
+			return "Failed to merge two calls into one (tag collision)";
+	}
 
 	struct call_monologue *dest_ml = call_get_or_create_monologue(call, &flags.call_id, &flags.to_tag);
 	if (!dest_ml)
@@ -2739,13 +2753,9 @@ const char *call_mesh_ng(ng_command_ctx_t *ctx) {
 
 	call_ng_process_flags_RETURN(&flags, ctx);
 
-	g_auto(call_q) calls = calls_get(&flags.calls);
-	if (!calls.length)
-		return "Unknown call ID(s)";
-
-	g_autoptr(call_t) call = calls_merge(&calls);
+	g_autoptr(call_t) call = calls_get_merge(&flags.calls);
 	if (!call)
-		return "Failed to merge calls (tag collision)";
+		return "Failed to merge calls (unknown IDs or tag collision)";
 
 	g_auto(medias_q) upd_src_medias = TYPED_GQUEUE_INIT;
 	g_auto(medias_q) upd_dst_medias = TYPED_GQUEUE_INIT;
