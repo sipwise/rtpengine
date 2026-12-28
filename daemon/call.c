@@ -5400,17 +5400,22 @@ void call_destroy(call_t *c) {
 	GList *k;
 	const rtp_payload_type *rtp_pt;
 
-	if (!c) {
+	if (!c)
 		return;
-	}
 
 	rwlock_lock_w(&rtpe_callhash_lock);
 	bool removed = __remove_call_id_from_hash(&c->callid, c);
-	for (auto_iter(l, c->callid_aliases.head); l; l = l->next) {
-		__auto_type alias = l->data;
+
+	rwlock_lock_w(&c->master_lock);
+
+	while (c->callid_aliases.length) {
+		__auto_type alias = t_queue_pop_head(&c->callid_aliases);
 		if (__remove_call_id_from_hash(alias, c))
 			obj_put(c);
+		memory_arena_str_dup_lw(alias);
 	}
+
+	rwlock_unlock_w(&c->master_lock);
 	rwlock_unlock_w(&rtpe_callhash_lock);
 
 	// if call not found in callhash => previously deleted
