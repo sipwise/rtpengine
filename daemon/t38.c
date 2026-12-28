@@ -116,7 +116,7 @@ static int t38_gateway_handler(t38_core_state_t *stat, void *user_data, const ui
 		unsigned int packets = tg->options.fec_span * tg->options.max_ec_entries;
 		if (packets > tg->udptl_ec_out.length)
 			packets = tg->udptl_ec_out.length;
-		unsigned int span = packets / tg->options.max_ec_entries;
+		unsigned int span = tg->options.max_ec_entries ? packets / tg->options.max_ec_entries : 0;
 		if (!span)
 			span = 1;
 		packets = span * tg->options.max_ec_entries; // our own packets we use
