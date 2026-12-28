@@ -477,8 +477,10 @@ void t38_gateway_start(struct t38_gateway *tg, str_case_value_ht codec_set) {
 
 	// set up our player first
 	media_player_set_sink(tg->pcm_player);
-	if (media_player_setup(tg->pcm_player, &tg->pcm_pt, NULL, codec_set))
+	if (media_player_setup(tg->pcm_player, &tg->pcm_pt, NULL, codec_set)) {
+		media_player_stop(tg->pcm_player);
 		return;
+	}
 
 	// now start our player if we can or should
 	// already running?
