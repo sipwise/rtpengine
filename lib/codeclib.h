@@ -505,6 +505,8 @@ void encoder_free(encoder_t *);
 INLINE int encoder_input_data(encoder_t *enc, AVFrame *frame,
 		int (*callback)(encoder_t *, void *u1, void *u2), void *u1, void *u2)
 {
+	if (!enc->input_fn)
+		return -1;
 	return enc->input_fn(enc, frame, callback, u1, u2);
 }
 
