@@ -16,6 +16,122 @@ $ENV{RTPENGINE_EXTENDED_TESTS} or exit();
 autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1
 		-n 2223 -c 12345 -f -L 7 -E -u 2222)) or die;
 
+
+new_call;
+
+offer('video re-offer', { flags => ['track state'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+c=IN IP4 198.51.100.50
+t=0 0
+m=audio 3000 RTP/AVP 8
+a=sendrecv
+a=mid:a
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=mid:a
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+answer('video re-offer', { flags => ['track state'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+c=IN IP4 198.51.100.50
+t=0 0
+m=audio 4000 RTP/AVP 8
+a=sendrecv
+a=mid:a
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=mid:a
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+offer('video re-offer', { flags => ['track state'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+c=IN IP4 198.51.100.50
+t=0 0
+m=audio 3000 RTP/AVP 8
+a=sendrecv
+a=mid:a
+m=video 5000 RTP/AVP 99
+a=sendrecv
+a=mid:v
+a=rtpmap:99 VP9/90000
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=mid:a
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 99
+c=IN IP4 203.0.113.1
+a=mid:v
+a=rtpmap:99 VP9/90000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+rtpe_req('rollback', 'video re-offer', { 'call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt() });
+
+offer('video re-offer', { flags => ['track state'] }, <<SDP);
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+c=IN IP4 198.51.100.50
+t=0 0
+m=audio 3000 RTP/AVP 8
+a=sendrecv
+a=mid:a
+m=video 5000 RTP/AVP 99
+a=sendrecv
+a=mid:v
+a=rtpmap:99 VP9/90000
+----------------------------------
+v=0
+o=- 1545997027 1 IN IP4 198.51.100.11
+s=tester
+t=0 0
+m=audio PORT RTP/AVP 8
+c=IN IP4 203.0.113.1
+a=mid:a
+a=rtpmap:8 PCMA/8000
+a=sendrecv
+a=rtcp:PORT
+m=video PORT RTP/AVP 99
+c=IN IP4 203.0.113.1
+a=mid:v
+a=rtpmap:99 VP9/90000
+a=sendrecv
+a=rtcp:PORT
+SDP
+
+
+
+
 sub sdp {
 	my ($address, $port, $payload, $direction, $extra_media) = @_;
 	my $codec = $payload == 8 ? 'PCMA' : 'PCMU';
@@ -490,4 +606,5 @@ is_deeply($sym_restored->{tags}{$sym_b}{medias},
 	$sym_committed->{tags}{$sym_b}{medias},
 	'the far side is restored, not just the shared caller');
 
+#done_testing;NGCP::Rtpengine::AutoTest::terminate('f00');exit;
 done_testing;
