@@ -470,6 +470,16 @@ static void check_bind(int fd) {
 
 }
 
+// dup'd sockets share the path: remove it only with the last one
+static void path_unlink(const socket_t *s) {
+	for (int i = 0; i < MAX_SOCKETS; i++) {
+		const socket_t *o = &real_sockets[i];
+		if (o != s && o->open && !strcmp(o->unix_path, s->unix_path))
+			return;
+	}
+	unlink(s->unix_path);
+}
+
 int close(int fd) {
 	const char *err;
 	err = "fd out of bounds";
@@ -484,7 +494,7 @@ int close(int fd) {
 	if (!s->mock) {
 		s->connected = 0;
 		if (s->used_domain == AF_UNIX && s->wanted_domain != AF_UNIX && s->unix_path[0])
-			unlink(s->unix_path);
+			path_unlink(s);
 		goto do_close;
 	}
 
@@ -723,7 +733,7 @@ int dup2(int oldfd, int newfd) {
 	}
 	if (real_sockets[newfd].open) {
 		if (real_sockets[newfd].used_domain == AF_UNIX && real_sockets[newfd].unix_path[0])
-			unlink(real_sockets[newfd].unix_path);
+			path_unlink(&real_sockets[newfd]);
 	}
 	real_sockets[newfd] = real_sockets[oldfd];
 	return ret;
