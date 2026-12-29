@@ -5378,7 +5378,6 @@ static void __call_cleanup(call_t *c) {
 	}
 
 	recording_finish(c, false);
-	rwlock_destroy(&c->master_lock);
 }
 
 // rtpe_callhash_lock must be held
@@ -5413,7 +5412,7 @@ void call_destroy(call_t *c) {
 		__auto_type alias = t_queue_pop_head(&c->callid_aliases);
 		if (__remove_call_id_from_hash(alias, c))
 			obj_put(c);
-		memory_arena_str_dup_lw(alias);
+		memory_arena_str_dup_free_lw(alias);
 	}
 
 	rwlock_unlock_w(&c->master_lock);
@@ -5947,7 +5946,7 @@ static gboolean fragment_move(str *key, fragment_q *q, void *c) {
 	return TRUE;
 }
 
-// both calls must be locked and a reference held. call2 reference will be released if successful
+// both calls must be locked and a reference held. call2 reference will be taken over if successful
 // rtpe_callhash_lock must be held in W
 __attribute__((nonnull(1, 2)))
 static bool call_merge(call_t *call, call_t *call2) {
@@ -6074,13 +6073,10 @@ static bool call_merge(call_t *call, call_t *call2) {
 	obj_put_n(call2, refs);
 
 	mqtt_timer_stop(&call2->mqtt_timer);
-
-	rwlock_unlock_w(&call2->master_lock);
-
-	__call_iterator_remove(call2);
 	__call_cleanup(call2);
 
-	obj_release(call2);
+	t_queue_push_tail(&call->merged, call2); // hand over reference
+	rwlock_unlock_w(&call2->master_lock);
 
 	call_memory_arena_set(call);
 
@@ -7136,15 +7132,29 @@ bool monologue_call_create_answer(struct call_monologue *ml, sdp_ng_flags *flags
 }
 
 
-void call_unlock_release(call_t *c) {
+// removes merged calls from the iterators, which lock a call with its iterator entry locked
+void call_unlock(call_t *c) {
+	call_q merged = TYPED_GQUEUE_INIT;
+	t_queue_move(&merged, &c->merged);
 	rwlock_unlock_w(&c->master_lock);
+
+	while (merged.length) {
+		__auto_type call = t_queue_pop_head(&merged);
+		__call_iterator_remove(call);
+		obj_put(call);
+	}
+}
+
+void call_unlock_release(call_t *c) {
+	call_unlock(c);
 	obj_put(c);
 }
 
 
 void call_q_unlock_release(call_q *calls) {
+	// from the tail: calls may have been merged into the first one
 	while (calls->length) {
-		__auto_type call = t_queue_pop_head(calls);
+		__auto_type call = t_queue_pop_tail(calls);
 		if (!call)
 			continue;
 		call_unlock_release(call);
