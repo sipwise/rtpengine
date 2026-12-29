@@ -733,7 +733,7 @@ INLINE void ipv6only(int fd, int yn) {
 	setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &yn, sizeof(yn));
 }
 
-bool open_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa) {
+static bool __open_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa, bool reuseport) {
 	sockfamily_t *fam;
 
 	fam = sa->family;
@@ -744,7 +744,15 @@ bool open_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa)
 	}
 
 	nonblock(r->fd);
-	reuseaddr(r->fd);
+	if (reuseport) {
+		int one = 1;
+		// Not checked: if this fails, the first bind() still works,
+		// and binding another socket to the same port reports the error.
+		// coverity[check_return : FALSE]
+		setsockopt(r->fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
+	}
+	else
+		reuseaddr(r->fd);
 	if (r->family->af == AF_INET6)
 		ipv6only(r->fd, 1);
 
@@ -768,6 +776,13 @@ bool open_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa)
 fail:
 	close_socket(r);
 	return false;
+}
+
+bool open_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa) {
+	return __open_socket(r, type, port, sa, false);
+}
+bool open_reuseport_socket(socket_t *r, int type, unsigned int port, const sockaddr_t *sa) {
+	return __open_socket(r, type, port, sa, true);
 }
 
 bool open_v46_socket(socket_t *r, int type) {
