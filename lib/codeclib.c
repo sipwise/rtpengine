@@ -967,7 +967,9 @@ void packetizer_buffered_init(encoder_t *enc) {
 }
 
 void packetizer_buffered_destroy(encoder_t *enc) {
-	g_string_free(enc->sample_buffer, true);
+	if (enc->sample_buffer)
+		g_string_free(enc->sample_buffer, true);
+	enc->sample_buffer = NULL;
 }
 
 
