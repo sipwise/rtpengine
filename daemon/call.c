@@ -5413,7 +5413,7 @@ void call_destroy(call_t *c) {
 		__auto_type alias = t_queue_pop_head(&c->callid_aliases);
 		if (__remove_call_id_from_hash(alias, c))
 			obj_put(c);
-		memory_arena_str_dup_lw(alias);
+		memory_arena_str_dup_free_lw(alias);
 	}
 
 	rwlock_unlock_w(&c->master_lock);
