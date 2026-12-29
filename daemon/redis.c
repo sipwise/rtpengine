@@ -3837,11 +3837,25 @@ static void snapshot_apply_media_ice(struct call_media *m, const struct redis_ha
 	ice_candidates_free(&cands);
 }
 
+static void snapshot_media_remove(struct call_media *m) {
+	if (!m)
+		return;
+
+	struct call_monologue *ml = m->monologue;
+	if (m->media_id.len) {
+		struct call_media *o = t_hash_table_lookup(ml->media_ids, &m->media_id);
+		if (o == m)
+			t_hash_table_remove(ml->media_ids, &m->media_id);
+	}
+}
+
 static void snapshot_apply_media(call_t *c, struct call_media *m,
 		const struct redis_hash *rh, parser_arg root)
 {
 	int64_t iv;
 	str s;
+
+	snapshot_media_remove(m);
 
 	if (redis_decode_media_fields(m, rh))
 		return;
@@ -3870,6 +3884,8 @@ static void snapshot_apply_media(call_t *c, struct call_media *m,
 	snapshot_apply_media_codecs(m, root);
 
 	snapshot_apply_media_ice(m, rh, root);
+
+	json_media_update(m);
 }
 
 static void snapshot_apply_monologue(struct call_monologue *ml, const struct redis_hash *rh) {
@@ -3913,6 +3929,7 @@ static void snapshot_apply_medias(call_t *c, struct call_monologue *ml, parser_a
 	if (keep < ml->medias->len) {
 		for (unsigned int j = keep; j < ml->medias->len; j++) {
 			call_media_stop(ml->medias->pdata[j]);
+			snapshot_media_remove(ml->medias->pdata[j]);
 		}
 		t_ptr_array_set_size(ml->medias, keep);
 	}
