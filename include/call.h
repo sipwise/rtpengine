@@ -799,6 +799,9 @@ struct call {
 	 */
 	rwlock_t		master_lock;
 
+	// set once, with both calls locked in W. holds a reference
+	call_t			*merged_into;
+
 	// one kernelize() at a time: streams that are each other's sinks retry against each other
 	mutex_t			kernelize_lock;
 
@@ -1105,10 +1108,44 @@ INLINE void call_memory_arena_release(void) {
 	call_memory_arena = NULL;
 	memory_arena = NULL;
 }
+// the call that this one has been merged into, or itself
+INLINE call_t *call_merged(call_t *c) {
+	call_t *into;
+	while ((into = atomic_get(&c->merged_into)))
+		c = into;
+	return c;
+}
 INLINE void call_memory_arena_set(call_t *c) {
+	c = call_merged(c); // the arena of a merged call is empty
 	call_memory_arena_release();
 	call_memory_arena = obj_get(c);
 	memory_arena = &c->buffer;
+}
+
+// locks the call that an object holds, or the one it has been merged into, and returns the locked call
+INLINE call_t *call_lock_r(call_t *c) {
+	rwlock_lock_r(&c->master_lock);
+	while (c->merged_into) {
+		call_t *into = c->merged_into; // exists as long as `c` does
+		rwlock_unlock_r(&c->master_lock);
+		rwlock_lock_r(&into->master_lock);
+		c = into;
+	}
+	if (call_memory_arena && call_memory_arena != c)
+		call_memory_arena_set(c);
+	return c;
+}
+INLINE call_t *call_lock_w(call_t *c) {
+	rwlock_lock_w(&c->master_lock);
+	while (c->merged_into) {
+		call_t *into = c->merged_into; // exists as long as `c` does
+		rwlock_unlock_w(&c->master_lock);
+		rwlock_lock_w(&into->master_lock);
+		c = into;
+	}
+	if (call_memory_arena && call_memory_arena != c)
+		call_memory_arena_set(c);
+	return c;
 }
 
 #endif

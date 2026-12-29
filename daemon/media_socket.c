@@ -1449,7 +1449,7 @@ static void stream_fd_closed(int fd, void *p) {
 	if (!c)
 		return;
 
-	rwlock_lock_r(&c->master_lock);
+	c = call_lock_r(c);
 	if (fd == sfd->socket.fd) {
 		j = sizeof(i);
 		i = 0;
@@ -1459,7 +1459,7 @@ static void stream_fd_closed(int fd, void *p) {
 	}
 	rwlock_unlock_r(&c->master_lock);
 
-	call_destroy(c);
+	call_destroy(call_merged(c));
 }
 
 
@@ -3589,9 +3589,7 @@ static int stream_packet(struct packet_handler_ctx *phc) {
 	int ret = 0, handler_ret = 0;
 	GQueue free_list = G_QUEUE_INIT;
 
-	phc->mp.call = phc->mp.sfd->call;
-
-	rwlock_lock_r(&phc->mp.call->master_lock);
+	phc->mp.call = call_lock_r(phc->mp.sfd->call);
 
 	phc->mp.stream = phc->mp.sfd->stream;
 	if (G_UNLIKELY(!phc->mp.stream))
@@ -4007,7 +4005,7 @@ restart:
 		phc.mp.sfd = sfd;
 
 		if (ca) {
-			rwlock_lock_r(&ca->master_lock);
+			ca = call_lock_r(ca);
 			if (sfd->socket.fd != fd) {
 				rwlock_unlock_r(&ca->master_lock);
 				goto done;
@@ -4051,7 +4049,7 @@ restart:
 strike:
 
 	if (ca && update) {
-		redis_update_onekey(ca, rtpe_redis_write);
+		redis_update_onekey(call_merged(ca), rtpe_redis_write);
 	}
 done:
 	log_info_pop();
@@ -4065,7 +4063,7 @@ static void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
 	if (!ca)
 		goto out;
 
-	rwlock_lock_r(&ca->master_lock);
+	ca = call_lock_r(ca);
 
 	if (sfd->socket.fd == -1) {
 		rwlock_unlock_r(&ca->master_lock);
@@ -4089,7 +4087,7 @@ static void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
 	__stream_fd_readable(&phc);
 
 	if (phc.update)
-		redis_update_onekey(ca, rtpe_redis_write);
+		redis_update_onekey(call_merged(ca), rtpe_redis_write);
 
 out:
 	log_info_pop();
@@ -4140,7 +4138,7 @@ static void stream_fd_writeable(int fd, void *p) {
 	if (!ca)
 		return;
 
-	rwlock_lock_r(&ca->master_lock);
+	ca = call_lock_r(ca);
 
 	__auto_type ps = sfd->stream;
 

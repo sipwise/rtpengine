@@ -1349,7 +1349,7 @@ static void __rtcp_timer_run(struct codec_timer *ct) {
 	struct rtcp_timer *rt = (void *) ct;
 
 	// check scheduling
-	rwlock_lock_w(&rt->call->master_lock);
+	call_t *call = call_lock_w(rt->call);
 	struct call_media *media = rt->media;
 
 	log_info_media(media);
@@ -1357,15 +1357,15 @@ static void __rtcp_timer_run(struct codec_timer *ct) {
 	if (media->rtcp_timer != rt || !proto_is_rtp(media->protocol) || !MEDIA_ISSET(media, RTCP_GEN)) {
 		if (media->rtcp_timer == rt)
 			rtcp_timer_stop(&media->rtcp_timer);
-		rwlock_unlock_w(&rt->call->master_lock);
+		rwlock_unlock_w(&call->master_lock);
 		goto out;
 	}
 	__codec_rtcp_timer_schedule(media);
 
 	// switch locks to be more graceful
-	rwlock_unlock_w(&rt->call->master_lock);
+	rwlock_unlock_w(&call->master_lock);
 
-	rwlock_lock_r(&rt->call->master_lock);
+	call = call_lock_r(call);
 
 	// copy out references to SSRCs for lock-free handling
 	GQueue ssrc_out = G_QUEUE_INIT;
@@ -1381,7 +1381,7 @@ static void __rtcp_timer_run(struct codec_timer *ct) {
 		rtcp_send_report(media, se, NULL);
 	}
 
-	rwlock_unlock_r(&rt->call->master_lock);
+	rwlock_unlock_r(&call->master_lock);
 
 	while (ssrc_out.length) {
 		struct ssrc_entry_call *se = g_queue_pop_head(&ssrc_out);
@@ -2052,9 +2052,7 @@ static void __mqtt_timer_free(struct mqtt_timer *mqt) {
 }
 static void __codec_mqtt_timer_schedule(struct mqtt_timer *mqt);
 INLINE bool __mqtt_timer_common_call(struct mqtt_timer *mqt) {
-	call_t *call = mqt->call;
-
-	rwlock_lock_w(&call->master_lock);
+	call_t *call = call_lock_w(mqt->call);
 
 	if (!*mqt->self) {
 		rwlock_unlock_w(&call->master_lock);
@@ -3571,6 +3569,7 @@ static void delay_frame_send(struct delay_frame *dframe) {
 }
 static void delay_frame_flush(struct delay_buffer *dbuf, struct delay_frame *dframe) {
 	// call is locked in W here
+	dframe->mp.call = call_merged(dframe->mp.call);
 	__delay_frame_process(dbuf, dframe);
 	delay_frame_send(dframe);
 	delay_frame_free(dframe);
@@ -3770,7 +3769,7 @@ static void __delay_frame_process(struct delay_buffer *dbuf, struct delay_frame 
 static void __delay_send_later(struct codec_timer *ct) {
 	struct delay_buffer *dbuf = (void *) ct;
 
-	call_t *call = NULL;
+	call_t *call = NULL, *locked = NULL;
 	struct delay_frame *dframe = NULL;
 
 	{
@@ -3788,12 +3787,13 @@ static void __delay_send_later(struct codec_timer *ct) {
 		goto out;
 
 	// we can now do a top-down lock
-	rwlock_lock_r(&call->master_lock);
-	log_info_call(call);
+	locked = call_lock_r(call);
+	log_info_call(locked);
 
 	if (!dframe)
 		goto out;
 
+	dframe->mp.call = locked;
 	__ssrc_lock_both(&dframe->mp);
 
 	__delay_frame_process(dbuf, dframe);
@@ -3812,7 +3812,7 @@ static void __delay_send_later(struct codec_timer *ct) {
 out:
 	// release all references
 	if (call) {
-		rwlock_unlock_r(&call->master_lock);
+		rwlock_unlock_r(&locked->master_lock);
 		obj_release(call);
 		log_info_pop();
 	}
@@ -3921,7 +3921,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 	mutex_lock(&dtxb->lock);
 
 	if (dtxb->call)
-		log_info_call(dtxb->call);
+		log_info_call(call_merged(dtxb->call));
 
 	// vars assigned in the loop
 	struct dtx_packet *dtxp;
@@ -4091,11 +4091,11 @@ static void __dtx_send_later(struct codec_timer *ct) {
 
 		if (call && mp_copy.ssrc_out && !ch->decode_only) {
 			// packet consumed - track seq
-			rwlock_lock_r(&call->master_lock);
+			mp_copy.call = call_lock_r(call);
 			__ssrc_lock_both(&mp_copy);
 			mp_copy.ssrc_out->seq_diff--;
 			__ssrc_unlock_both(&mp_copy);
-			rwlock_unlock_r(&call->master_lock);
+			rwlock_unlock_r(&mp_copy.call->master_lock);
 		}
 		obj_release(call);
 		ssrc_entry_release(ch);
@@ -4123,7 +4123,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 
 	mutex_unlock(&dtxb->lock);
 
-	rwlock_lock_r(&call->master_lock);
+	mp_copy.call = call_lock_r(call);
 	__ssrc_lock_both(&mp_copy);
 
 	mp_copy.dtx = true;
@@ -4201,7 +4201,7 @@ static void __dtx_send_later(struct codec_timer *ct) {
 	if (mp_copy.packets_out.length && ret == 0)
 		send_buffered(&mp_copy, log_level_index_dtx);
 
-	rwlock_unlock_r(&call->master_lock);
+	rwlock_unlock_r(&mp_copy.call->master_lock);
 
 out:
 	obj_release(call);
@@ -4452,12 +4452,11 @@ static void *async_chain_start(void *x, void *y, void *z) {
 }
 static void async_chain_finish(AVPacket *pkt, void *async_cb_obj) {
 	struct transcode_job *j = async_cb_obj;
-	struct call *call = j->mp.call;
 
 	rtpe_now = now_us();
 
 	if (pkt) {
-		rwlock_lock_r(&call->master_lock);
+		call_t *call = j->mp.call = call_lock_r(j->mp.call);
 		__ssrc_lock_both(&j->mp);
 
 		static const struct fraction chain_fact = {1,1};
@@ -6616,7 +6615,7 @@ static void __codec_timer_callback_free(struct timer_callback *cb) {
 }
 static void __codec_timer_callback_fire(struct codec_timer *ct) {
 	struct timer_callback *cb = (void *) ct;
-	log_info_call(cb->call);
+	log_info_call(call_merged(cb->call));
 	cb->timer_callback_func(cb->call, cb->arg);
 	codec_timer_stop(&ct);
 	log_info_pop();
@@ -6651,9 +6650,7 @@ static void transcode_job_free(struct transcode_job *j) {
 }
 
 static void transcode_job_do(struct transcode_job *ref_j) {
-	struct call *call = ref_j->mp.call;
-
-	rwlock_lock_r(&call->master_lock);
+	call_t *call = call_lock_r(ref_j->mp.call);
 	__ssrc_lock_both(&ref_j->mp);
 
 	// the first job in the queue must be the one that was given to async worker
@@ -6665,6 +6662,7 @@ static void transcode_job_do(struct transcode_job *ref_j) {
 		__ssrc_unlock_both(&ref_j->mp);
 
 		struct transcode_job *j = list->data;
+		j->mp.call = call;
 
 		__ssrc_lock_both(&j->mp);
 

@@ -569,7 +569,7 @@ INLINE void __mqtt_timer_outro(JsonBuilder *json) {
 void mqtt_timer_run_media(call_t *call, struct call_media *media) {
 	JsonBuilder *json = __mqtt_timer_intro();
 
-	rwlock_lock_r(&call->master_lock);
+	call = call_lock_r(call);
 	log_info_call(call);
 
 	mqtt_call_stats(call, json);

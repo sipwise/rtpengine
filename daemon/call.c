@@ -226,7 +226,7 @@ static void call_timer_iterator(call_t *c, struct iterator_helper *hlp) {
 
 		bool active_media = (rtpe_now - last_packet < 1000000LL);
 		if (active_media)
-			CALL_CLEAR(sfd->call, FOREIGN_MEDIA);
+			CALL_CLEAR(c, FOREIGN_MEDIA);
 
 no_sfd:
 		if (recv_good)
@@ -5378,7 +5378,6 @@ static void __call_cleanup(call_t *c) {
 	}
 
 	recording_finish(c, false);
-	rwlock_destroy(&c->master_lock);
 }
 
 // rtpe_callhash_lock must be held
@@ -5746,6 +5745,8 @@ static void __call_free(call_t *c) {
 	rwlock_destroy(&c->master_lock);
 
 	assert(c->stream_fds.head == NULL);
+
+	obj_release(c->merged_into);
 }
 
 static call_t *call_create(const str *callid) {
@@ -5974,7 +5975,7 @@ static bool call_merge(call_t *call, call_t *call2) {
 	call_checkpoint_free_all(call2);
 
 	// move all contained objects: we have to renumber all unique IDs, and redirect any
-	// `call` pointers
+	// `call` pointers. objects that hold a reference keep it, it leads to the new call
 
 	unsigned int last_id = call->monologues.head->unique_id;
 	while (call2->monologues.head) {
@@ -5997,20 +5998,6 @@ static bool call_merge(call_t *call, call_t *call2) {
 		media->unique_id = ++last_id;
 		media->call = call;
 		i_queue_push_tail(&call->medias, media);
-
-#ifdef WITH_TRANSCODING
-		for (unsigned int i = 0; i < MP_COUNT; i++) {
-			if (media->players[i] && media->players[i]->call) {
-				obj_put(media->players[i]->call);
-				media->players[i]->call = obj_get(call);
-			}
-		}
-#endif
-
-		if (media->ice_agent && media->ice_agent->call) {
-			obj_put(media->ice_agent->call);
-			media->ice_agent->call = obj_get(call);
-		}
 	}
 
 	t_hash_table_foreach_remove(call2->sdp_fragments, fragment_move, call);
@@ -6021,27 +6008,12 @@ static bool call_merge(call_t *call, call_t *call2) {
 		stream->unique_id = ++last_id;
 		stream->call = call;
 		i_queue_push_tail(&call->streams, stream);
-
-		if (stream->send_timer && stream->send_timer->call) {
-			obj_put(stream->send_timer->call);
-			stream->send_timer->call = obj_get(call);
-		}
-
-		if (stream->jb && stream->jb->call) {
-			obj_put(stream->jb->call);
-			stream->jb->call = obj_get(call);
-		}
 	}
 
 	last_id = call->stream_fds.head->data->unique_id;
 	while (call2->stream_fds.head) {
 		__auto_type sfd = t_queue_pop_head(&call2->stream_fds);
 		sfd->unique_id = ++last_id;
-		// call objects are held by reference here
-		if (sfd->call) {
-			obj_release(sfd->call);
-			sfd->call = obj_get(call);
-		}
 		t_queue_push_tail(&call->stream_fds, sfd);
 	}
 
@@ -6074,6 +6046,8 @@ static bool call_merge(call_t *call, call_t *call2) {
 	obj_put_n(call2, refs);
 
 	mqtt_timer_stop(&call2->mqtt_timer);
+
+	atomic_set(&call2->merged_into, obj_get(call));
 
 	rwlock_unlock_w(&call2->master_lock);
 

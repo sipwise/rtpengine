@@ -476,8 +476,8 @@ static void send_timer_send_lock(struct send_timer *st, struct codec_packet *cp)
 	if (ssrc_out)
 		ssrc_entry_hold(ssrc_out);
 
+	call = call_lock_r(call);
 	log_info_call(call);
-	rwlock_lock_r(&call->master_lock);
 	mutex_lock(&st->sink->lock);
 
 	__send_timer_send_common(st, cp);
@@ -498,7 +498,7 @@ static void send_timer_send_nolock(struct send_timer *st, struct codec_packet *c
 	if (!call)
 		return;
 
-	log_info_call(call);
+	log_info_call(call_merged(call));
 
 	struct ssrc_entry_call *ssrc_out = cp->ssrc_out;
 	if (ssrc_out)
@@ -625,7 +625,7 @@ retry:;
 
 	struct media_packet packet = {
 		.tv = rtpe_now,
-		.call = mp->call,
+		.call = mp->media->call,
 		.media = mp->media,
 		.media_out = mp->media,
 		.rtp = (void *) buf,
@@ -670,7 +670,7 @@ static void media_player_kernel_player_start_now(struct media_player *mp) {
 		.seq = mp->seq,
 		.ts = mp->buffer_ts,
 		.ssrc = mp->ssrc_out->h.ssrc,
-		.tos = mp->call->tos,
+		.tos = mp->media->call->tos,
 		.repeat = mp->opts.repeat,
 		.stats = mp->sink.sink->stats_out,
 		.iface_stats = mp->sink.sink->selected_sfd->local_intf->stats,
@@ -1146,7 +1146,7 @@ void media_player_add_packet(struct media_player *mp, char *buf, size_t len,
 	};
 	struct media_packet packet = {
 		.tv = rtpe_now,
-		.call = mp->call,
+		.call = mp->media->call,
 		.media = mp->media,
 		.media_out = mp->media,
 		.rtp = &rtp,
@@ -2167,13 +2167,12 @@ static mp_cached_code __media_player_add_db(struct media_player *mp,
 
 static void media_player_run(void *ptr) {
 	struct media_player *mp = ptr;
-	call_t *call = mp->call;
+	call_t *call = call_lock_r(mp->call);
 
 	log_info_media(mp->media);
 
 	//ilog(LOG_DEBUG, "running scheduled media_player");
 
-	rwlock_lock_r(&call->master_lock);
 	mutex_lock(&mp->lock);
 
 	bool finished = false;
@@ -2188,7 +2187,7 @@ static void media_player_run(void *ptr) {
 	rwlock_unlock_r(&call->master_lock);
 
 	if (stop || finished) {
-		rwlock_lock_w(&call->master_lock);
+		call = call_lock_w(call);
 
 		/* skip if stopped or restarted after the lock was released, as the
 		 * cleanup below would cut off the new playback */

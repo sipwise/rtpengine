@@ -385,10 +385,7 @@ int buffer_packet(struct media_packet *mp, const str *s) {
 	struct jb_packet *p = NULL;
 	int ret = 1; // must call stream_packet
 
-	mp->call = mp->sfd->call;
-	call_t *call = mp->call;
-
-	rwlock_lock_r(&call->master_lock);
+	call_t *call = mp->call = call_lock_r(mp->sfd->call);
 
 	mp->stream = mp->sfd->stream;
 
@@ -576,7 +573,7 @@ static void __jb_send_later(struct timerthread_queue *ttq, void *p) {
 	struct jitter_buffer *jb = (void *) ttq;
 	struct jb_packet *cp = p;
 
-	RWLOCK_R(&jb->call->master_lock);
+	g_autoptr(rwlock_r_lock_t) call_lock __attribute__((unused)) = &call_lock_r(jb->call)->master_lock;
 	LOCK(&jb->lock);
 
 	if (!cp->mp.stream->jb) {

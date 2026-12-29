@@ -58,15 +58,16 @@ static void ilog_prefix_default(char *prefix, size_t prefix_len) {
 			break;
 		case LOG_INFO_STREAM_FD:
 			if (log_info[log_info_idx].stream_fd->call) {
+				const str *callid = &call_merged(log_info[log_info_idx].stream_fd->call)->callid;
 				if (log_info[log_info_idx].stream_fd->stream)
 					snprintf(prefix, prefix_len, "[" STR_FORMAT_M "/" STR_FORMAT_M "/%u port %5u]: ",
-							STR_FMT_M(&log_info[log_info_idx].stream_fd->call->callid),
+							STR_FMT_M(callid),
 							STR_FMT_M(&log_info[log_info_idx].stream_fd->stream->media->monologue->tag),
 							log_info[log_info_idx].stream_fd->stream->media->index,
 							log_info[log_info_idx].stream_fd->socket.local.port);
 				else
 					snprintf(prefix, prefix_len, "[" STR_FORMAT_M " port %5u]: ",
-							STR_FMT_M(&log_info[log_info_idx].stream_fd->call->callid),
+							STR_FMT_M(callid),
 							log_info[log_info_idx].stream_fd->socket.local.port);
 			}
 			else
@@ -82,12 +83,14 @@ static void ilog_prefix_default(char *prefix, size_t prefix_len) {
 			snprintf(prefix, prefix_len, "[%s%s%s]: ",
 					FMT_M(log_info[log_info_idx].cstr));
 			break;
-		case LOG_INFO_ICE_AGENT:
+		case LOG_INFO_ICE_AGENT: {
+			const str *callid = &call_merged(log_info[log_info_idx].ice_agent->call)->callid;
 			snprintf(prefix, prefix_len, "[" STR_FORMAT_M "/" STR_FORMAT_M "/%u]: ",
-					STR_FMT_M(&log_info[log_info_idx].ice_agent->call->callid),
+					STR_FMT_M(callid),
 					STR_FMT_M(&log_info[log_info_idx].ice_agent->media->monologue->tag),
 					log_info[log_info_idx].ice_agent->media->index);
 			break;
+		}
 		case LOG_INFO_MEDIA:
 			snprintf(prefix, prefix_len, "[" STR_FORMAT_M "/" STR_FORMAT_M "/%u]: ",
 					STR_FMT_M(&log_info[log_info_idx].call->callid),
@@ -108,15 +111,16 @@ static void ilog_prefix_parsable(char *prefix, size_t prefix_len) {
 			break;
 		case LOG_INFO_STREAM_FD:
 			if (log_info[log_info_idx].stream_fd->call) {
+				const str *callid = &call_merged(log_info[log_info_idx].stream_fd->call)->callid;
 				if (log_info[log_info_idx].stream_fd->stream)
 					snprintf(prefix, prefix_len, "[ID=\""STR_FORMAT"\" tag=\""STR_FORMAT"\" index=\"%u\" port=\"%5u\"]: ",
-							STR_FMT(&log_info[log_info_idx].stream_fd->call->callid),
+							STR_FMT(callid),
 							STR_FMT(&log_info[log_info_idx].stream_fd->stream->media->monologue->tag),
 							log_info[log_info_idx].stream_fd->stream->media->index,
 							log_info[log_info_idx].stream_fd->socket.local.port);
 				else
 					snprintf(prefix, prefix_len, "[ID=\""STR_FORMAT"\" port=\"%5u\"]: ",
-							STR_FMT(&log_info[log_info_idx].stream_fd->call->callid),
+							STR_FMT(callid),
 							log_info[log_info_idx].stream_fd->socket.local.port);
 			}
 			break;
@@ -127,12 +131,14 @@ static void ilog_prefix_parsable(char *prefix, size_t prefix_len) {
 		case LOG_INFO_C_STRING:
 			snprintf(prefix, prefix_len, "[ID=\"%s\"]: ", log_info[log_info_idx].cstr);
 			break;
-		case LOG_INFO_ICE_AGENT:
+		case LOG_INFO_ICE_AGENT: {
+			const str *callid = &call_merged(log_info[log_info_idx].ice_agent->call)->callid;
 			snprintf(prefix, prefix_len, "[ID=\""STR_FORMAT"\" tag=\""STR_FORMAT"\" index=\"%u\"]: ",
-					STR_FMT(&log_info[log_info_idx].ice_agent->call->callid),
+					STR_FMT(callid),
 					STR_FMT(&log_info[log_info_idx].ice_agent->media->monologue->tag),
 					log_info[log_info_idx].ice_agent->media->index);
 			break;
+		}
 		case LOG_INFO_MEDIA:
 			snprintf(prefix, prefix_len, "[ID=\""STR_FORMAT"\" tag=\""STR_FORMAT"\" index=\"%u\"]: ",
 					STR_FMT(&log_info[log_info_idx].call->callid),
@@ -197,6 +203,7 @@ int get_local_log_level(unsigned int subsystem_idx) {
 	}
 	if (!call)
 		return -1;
+	call = call_merged(call);
 	if (CALL_ISSET(call, FOREIGN))
 		return 5 | LOG_FLAG_MAX;
 	if (CALL_ISSET(call, DEBUG))

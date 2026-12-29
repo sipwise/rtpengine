@@ -317,7 +317,7 @@ void dtmf_trigger_set(struct call_monologue *ml, enum dtmf_trigger_type trigger_
 static void dtmf_trigger_set_block(call_t *c, codec_timer_callback_arg_t a) {
 	struct call_monologue *ml = a.ml;
 
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 
 	struct dtmf_trigger_state *end_trigger = dtmf_get_trigger_state(ml, DTMF_TRIGGER_UNBLOCK);
 
@@ -345,7 +345,7 @@ static void dtmf_trigger_unset_block(call_t *c, codec_timer_callback_arg_t a) {
 
 	ilog(LOG_INFO, "Setting DTMF block mode to %i", ml->block_dtmf_trigger_end);
 
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 
 	ml->block_dtmf = ml->block_dtmf_trigger_end;
 	dtmf_trigger_set(ml, DTMF_TRIGGER_BLOCK, NULL, false);
@@ -913,7 +913,7 @@ bool is_dtmf_replace_mode(enum block_dtmf_mode mode) {
 }
 
 static void dtmf_trigger_do_start_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	recording_start(c);
 	rwlock_unlock_w(&c->master_lock);
 }
@@ -924,7 +924,7 @@ static void dtmf_trigger_start_rec(struct call_media *media, struct call_monolog
 }
 
 static void dtmf_trigger_do_stop_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	recording_stop(c);
 	rwlock_unlock_w(&c->master_lock);
 }
@@ -935,7 +935,7 @@ static void dtmf_trigger_stop_rec(struct call_media *media, struct call_monologu
 }
 
 static void dtmf_trigger_do_start_stop_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	if (c->recording)
 		recording_stop(c);
 	else
@@ -949,7 +949,7 @@ static void dtmf_trigger_start_stop_rec(struct call_media *media, struct call_mo
 }
 
 static void dtmf_trigger_do_pause_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	recording_pause(c);
 	rwlock_unlock_w(&c->master_lock);
 }
@@ -960,7 +960,7 @@ static void dtmf_trigger_pause_rec(struct call_media *media, struct call_monolog
 }
 
 static void dtmf_trigger_do_pause_resume_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	if (!c->recording) {
 		rwlock_unlock_w(&c->master_lock);
 		return;
@@ -978,7 +978,7 @@ static void dtmf_trigger_pause_resume_rec(struct call_media *media, struct call_
 }
 
 static void dtmf_trigger_do_start_pause_resume_rec(call_t *c, codec_timer_callback_arg_t a) {
-	rwlock_lock_w(&c->master_lock);
+	c = call_lock_w(c);
 	if (CALL_SET(c, RECORDING_ON))
 		recording_pause(c);
 	else

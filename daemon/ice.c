@@ -1580,11 +1580,9 @@ void ice_thread_launch(void) {
 }
 static void ice_agents_timer_run(void *ptr) {
 	struct ice_agent *ag = ptr;
-	call_t *call;
 
-	call = ag->call;
 	log_info_ice_agent(ag);
-	rwlock_lock_r(&call->master_lock);
+	call_t *call = call_lock_r(ag->call);
 
 	/* and run our checks */
 	__do_ice_checks(ag);
