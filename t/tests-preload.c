@@ -46,6 +46,20 @@ static peer_t remote_peers[MAX_SOCKETS];
 static unsigned int anon_peer_inc;
 static pthread_mutex_t remote_peers_lock = PTHREAD_MUTEX_INITIALIZER;
 
+
+static pthread_mutex_t *__auto_lock(pthread_mutex_t *m) {
+	pthread_mutex_lock(m);
+	return m;
+}
+
+static void __auto_unlock(pthread_mutex_t **m) {
+	if (*m)
+		pthread_mutex_unlock(*m);
+}
+
+#define lock_guard(n, m) pthread_mutex_t *n  __attribute__((cleanup(__auto_unlock))) = __auto_lock(m)
+
+
 static void do_init(void) __attribute__((constructor));
 static void do_exit(void) __attribute__((destructor));
 
@@ -298,7 +312,7 @@ void addr_translate_reverse(struct sockaddr_storage *sst, socklen_t *socklen, in
 	struct sockaddr *sa = NULL;
 
 	if (!strncmp(path, "ANON.", 5)) {
-		pthread_mutex_lock(&remote_peers_lock);
+		lock_guard(g, &remote_peers_lock);
 		peer_t *p = NULL;
 		for (unsigned int i = 0; i < anon_peer_inc; i++) {
 			p = &remote_peers[i];
@@ -311,7 +325,6 @@ void addr_translate_reverse(struct sockaddr_storage *sst, socklen_t *socklen, in
 		p->path = *sun;
 		p->addrlen = anon_addr(wanted_domain, &p->address, anon_peer_inc, getpid());
 got_peer:
-		pthread_mutex_unlock(&remote_peers_lock);
 		addrlen = p->addrlen;
 		sa = (struct sockaddr *) &p->address;
 	}
@@ -833,7 +846,7 @@ ssize_t send(int fd, const void *buf, size_t len, int flags) {
 }
 
 static const struct sockaddr *addr_find(const struct sockaddr *addr, socklen_t *addrlen) {
-	pthread_mutex_lock(&remote_peers_lock);
+	lock_guard(g, &remote_peers_lock);
 	for (unsigned int i = 0; i < anon_peer_inc; i++) {
 		peer_t *p = &remote_peers[i];
 		if (p->address.ss_family != addr->sa_family)
@@ -865,10 +878,8 @@ static const struct sockaddr *addr_find(const struct sockaddr *addr, socklen_t *
 
 		// match
 		*addrlen = sizeof(p->path);
-		pthread_mutex_unlock(&remote_peers_lock);
 		return (struct sockaddr *) &p->path;
 	}
-	pthread_mutex_unlock(&remote_peers_lock);
 	return NULL;
 }
 
