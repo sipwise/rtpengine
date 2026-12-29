@@ -922,7 +922,7 @@ send_resp:
 
 
 static bool is_valid_cookie(const str *cookie) {
-	if (cookie->len <= 0 || cookie->len > 32)
+	if (cookie->len <= 0 || cookie->len > 36)
 		return false;
 	for (size_t i = 0; i < cookie->len; i++) {
 		if (cookie->s[i] <= 32)
