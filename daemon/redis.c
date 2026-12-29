@@ -2478,6 +2478,11 @@ static int json_link_streams(call_t *c, struct redis_list *streams,
 	return 0;
 }
 
+static void json_media_update(struct call_media *med) {
+	if (med->media_id.len)
+		t_hash_table_insert(med->monologue->media_ids, &med->media_id, med);
+}
+
 static int json_link_medias(call_t *c, struct redis_list *medias,
 		struct redis_list *streams, struct redis_list *maps, parser_arg arg)
 {
@@ -2491,8 +2496,7 @@ static int json_link_medias(call_t *c, struct redis_list *medias,
 		if (json_build_em_list(&med->endpoint_maps, c, "maps", i, maps, arg))
 			return -1;
 
-		if (med->media_id.s)
-			t_hash_table_insert(med->monologue->media_ids, &med->media_id, med);
+		json_media_update(med);
 
 		/* find the pair media to subscribe */
 		if (!json_build_list_cb(NULL, c, "media-subscriptions", med->unique_id,
