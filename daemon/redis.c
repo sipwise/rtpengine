@@ -2158,6 +2158,11 @@ static int redis_decode_media_fields(struct call_media *med, const struct redis_
 	str s;
 	long il;
 
+	if (!redis_hash_get_str(&s, rh, "media_id"))
+		memory_arena_str_cpy_free(&med->media_id, &s);
+	if (!redis_hash_get_str(&s, rh, "label"))
+		memory_arena_str_cpy_free(&med->label, &s);
+
 	if (redis_hash_get_int(&med->ptime, rh, "ptime"))
 		return -1;
 	if (redis_hash_get_int(&med->maxptime, rh, "maxptime"))
@@ -2198,10 +2203,6 @@ static int json_medias(call_t *c, struct redis_list *medias, struct redis_list *
 			return -1;
 		memory_arena_str_cpy_free(&med->type, &s);
 		med->type_id = codec_get_type(&med->type);
-		if (!redis_hash_get_str(&s, rh, "media_id"))
-			memory_arena_str_cpy_free(&med->media_id, &s);
-		if (!redis_hash_get_str(&s, rh, "label"))
-			memory_arena_str_cpy_free(&med->label, &s);
 
 		if (redis_decode_media_fields(med, rh))
 			return -1;
