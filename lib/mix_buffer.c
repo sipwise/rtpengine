@@ -345,6 +345,11 @@ bool mix_buffer_init_active(struct mix_buffer *mb, enum AVSampleFormat fmt, unsi
 			return false;
 	}
 
+	if (clockrate > 90000)
+		return false;
+	if (channels > 2)
+		return false;
+
 	unsigned int size = clockrate * size_ms / 1000; // in samples
 	unsigned int delay = clockrate * delay_ms / 1000; // in samples
 
