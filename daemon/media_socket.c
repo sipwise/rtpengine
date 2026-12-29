@@ -59,6 +59,7 @@ struct packet_handler_ctx {
 	rtcp_filter_func *rtcp_filter;
 	struct packet_stream *orig_stream; // saved input stream in case of demux change
 	struct packet_stream *in_srtp, *out_srtp; // SRTP contexts for decrypt/encrypt (relevant for muxed RTCP)
+	struct ssrc_hash *ssrc_hash_in;
 	int payload_type; // -1 if unknown or not RTP
 	bool rtcp; // true if this is an RTCP packet
 	GQueue rtcp_list;
@@ -2685,7 +2686,7 @@ noop:
 static const char *__stream_ssrc_inout(struct packet_stream *ps, uint32_t ssrc,
 		uint32_t output_ssrc,
 		struct ssrc_entry_call **output, struct ssrc_hash *ssrc_hash,
-		const char *label, bool is_rtcp)
+		const char *label)
 {
 	const char *ret = NULL;
 
@@ -2698,7 +2699,7 @@ static const char *__stream_ssrc_inout(struct packet_stream *ps, uint32_t ssrc,
 	mutex_unlock(&ssrc_hash->lock);
 
 	bool created = false;
-	struct ssrc_entry_call *se = first ?: get_ssrc_full(ssrc, ssrc_hash, &created, !is_rtcp);
+	struct ssrc_entry_call *se = first ?: get_ssrc_full(ssrc, ssrc_hash, &created);
 
 	if (created) {
 		ret = "SSRC changed";
@@ -2721,26 +2722,26 @@ static const char *__stream_ssrc_inout(struct packet_stream *ps, uint32_t ssrc,
 // check and update input SSRC pointers
 // returns non-null with reason string if stream should be removed from kernel
 static const char *__stream_ssrc_in(struct packet_stream *in_srtp, uint32_t ssrc_bs,
-		struct ssrc_entry_call **ssrc_in_p, struct ssrc_hash *ssrc_hash, bool is_rtcp)
+		struct ssrc_entry_call **ssrc_in_p, struct ssrc_hash *ssrc_hash)
 {
 	return __stream_ssrc_inout(in_srtp, ntohl(ssrc_bs),
-			0, ssrc_in_p, ssrc_hash, "ingress", is_rtcp);
+			0, ssrc_in_p, ssrc_hash, "ingress");
 }
 // check and update output SSRC pointers
 // returns non-null with reason string if stream should be removed from kernel
 static const char *__stream_ssrc_out(struct packet_stream *out_srtp, uint32_t ssrc_bs,
 		struct ssrc_entry_call *ssrc_in, struct ssrc_entry_call **ssrc_out_p,
 		struct call_media *media_out,
-		bool ssrc_change, bool is_rtcp)
+		bool ssrc_change)
 {
 	if (ssrc_change)
 		return __stream_ssrc_inout(out_srtp, ssrc_egress_map(ssrc_in, media_out),
 				ntohl(ssrc_bs), ssrc_out_p, &media_out->ssrc_hash_out,
-				"egress (mapped)", is_rtcp);
+				"egress (mapped)");
 
 	return __stream_ssrc_inout(out_srtp, ntohl(ssrc_bs),
 			0, ssrc_out_p, &media_out->ssrc_hash_out,
-			"egress (direct)", is_rtcp);
+			"egress (direct)");
 }
 
 
@@ -3022,13 +3023,13 @@ static void media_packet_rtp_in(struct packet_handler_ctx *phc) {
 
 	const char *unkern = NULL;
 
-	__auto_type ssrc_hash = &phc->mp.media->ssrc_hash_in;
+	phc->ssrc_hash_in = &phc->mp.media->ssrc_hash_in;
 	if (phc->mp.media->bundle)
-		ssrc_hash = &phc->mp.media->bundle->ssrc_hash_in;
+		phc->ssrc_hash_in = &phc->mp.media->bundle->ssrc_hash_in;
 
 	if (phc->mp.rtp) {
 		unkern = __stream_ssrc_in(phc->in_srtp, phc->mp.rtp->ssrc, &phc->mp.ssrc_in,
-				ssrc_hash, false);
+				phc->ssrc_hash_in);
 
 		if (G_LIKELY(phc->mp.ssrc_in))
 			payload_tracker_add(&phc->mp.ssrc_in->tracker, phc->payload_type);
@@ -3057,7 +3058,7 @@ static void media_packet_rtp_in(struct packet_handler_ctx *phc) {
 	}
 	else if (phc->rtcp) {
 		unkern = __stream_ssrc_in(phc->in_srtp, phc->mp.rtcp->ssrc, &phc->mp.ssrc_in,
-				ssrc_hash, true);
+				phc->ssrc_hash_in);
 	}
 
 	if (unkern) {
@@ -3090,12 +3091,13 @@ static void media_packet_rtp_out(struct packet_handler_ctx *phc, struct sink_han
 	if (G_LIKELY(!phc->rtcp && phc->mp.rtp)) {
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtp->ssrc, phc->mp.ssrc_in,
 				&phc->mp.ssrc_out, phc->mp.media_out,
-				sh->attrs.transcoding || fixed_ssrc, phc->rtcp);
+				sh->attrs.transcoding || fixed_ssrc);
+
+		struct ssrc_entry_call *so = phc->mp.ssrc_out;
 
 		/* a fixed egress SSRC outlives the ingress SSRC, so carry the
 		 * sequence numbering across a change of source */
 		if (fixed_ssrc) {
-			struct ssrc_entry_call *so = phc->mp.ssrc_out;
 			uint32_t in_ssrc = ntohl(phc->mp.rtp->ssrc);
 			uint16_t seq = ntohs(phc->mp.rtp->seq_num);
 			if (so->fixed_in_ssrc_set && so->fixed_in_ssrc != in_ssrc) {
@@ -3116,11 +3118,13 @@ static void media_packet_rtp_out(struct packet_handler_ctx *phc, struct sink_han
 			so->fixed_in_ssrc = in_ssrc;
 			so->fixed_in_ssrc_set = true;
 		}
+
+		ssrc_priority(&phc->mp.media_out->ssrc_hash_out, &so->h);
 	}
 	else if (phc->rtcp && phc->mp.rtcp) {
 		unkern = __stream_ssrc_out(phc->out_srtp, phc->mp.rtcp->ssrc, phc->mp.ssrc_in,
 				&phc->mp.ssrc_out, phc->mp.media_out,
-				sh->attrs.transcoding || fixed_ssrc, phc->rtcp);
+				sh->attrs.transcoding || fixed_ssrc);
 	}
 
 	if (unkern) {
@@ -3695,6 +3699,7 @@ static int stream_packet(struct packet_handler_ctx *phc) {
 			atomic_set_na(&phc->mp.ssrc_in->stats->ext_seq, new_seq);
 			atomic_set_na(&phc->mp.ssrc_in->stats->timestamp, ntohl(phc->mp.rtp->timestamp));
 		}
+		ssrc_priority(phc->ssrc_hash_in, &phc->mp.ssrc_in->h);
 	}
 
 	// If recording pcap dumper is set, then we record the call.
