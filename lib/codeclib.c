@@ -758,7 +758,7 @@ int encoder_config_fmtp(encoder_t *enc, codec_def_t *def, int bitrate, int ptime
 	if (err)
 		goto err;
 
-// output frame and fifo
+	// output frame and fifo
 	enc->frame = av_frame_alloc();
 
 	enc->input_fn = encoder_input_direct;
@@ -769,7 +769,7 @@ int encoder_config_fmtp(encoder_t *enc, codec_def_t *def, int bitrate, int ptime
 		enc->frame->sample_rate = enc->actual_format.clockrate;
 		DEF_CH_LAYOUT(&enc->frame->CH_LAYOUT, enc->actual_format.channels);
 		if (av_frame_get_buffer(enc->frame, 0) < 0)
-			abort();
+			goto err;
 
 		enc->fifo = av_audio_fifo_alloc(enc->frame->format, enc->actual_format.channels,
 				enc->frame->nb_samples);
