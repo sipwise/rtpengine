@@ -3905,6 +3905,14 @@ static unsigned int snapshot_medias_len(struct call_monologue *ml, parser_arg ro
 }
 
 static void snapshot_apply_medias(call_t *c, struct call_monologue *ml, parser_arg root) {
+	unsigned int keep = snapshot_medias_len(ml, root);
+	if (keep < ml->medias->len) {
+		for (unsigned int j = keep; j < ml->medias->len; j++) {
+			call_media_stop(ml->medias->pdata[j]);
+		}
+		t_ptr_array_set_size(ml->medias, keep);
+	}
+
 	for (unsigned int j = 0; j < ml->medias->len; j++) {
 		struct call_media *m = ml->medias->pdata[j];
 		struct redis_hash rh;
@@ -3921,11 +3929,6 @@ static void snapshot_apply_monologues(struct call_monologue *ml, parser_arg root
 		snapshot_apply_monologue(ml, &rh);
 		redis_hash_destroy(&rh);
 	}
-	unsigned int keep = snapshot_medias_len(ml, root);
-	for (unsigned int j = keep; j < ml->medias->len; j++)
-		call_media_stop(ml->medias->pdata[j]);
-	if (keep < ml->medias->len)
-		t_ptr_array_set_size(ml->medias, keep);
 }
 
 static void snapshot_apply_streams(call_t *c, struct call_monologue *ml, parser_arg root) {
