@@ -275,7 +275,7 @@ void dtmf_trigger_set(struct call_monologue *ml, enum dtmf_trigger_type trigger_
 
 	if (!state) {
 		// Trigger doesn't exist yet. Do we actually want to set a trigger?
-		if (s->len == 0)
+		if (!s || s->len == 0)
 			return; // nothing to do
 
 		// fill in a new entry
@@ -289,7 +289,7 @@ void dtmf_trigger_set(struct call_monologue *ml, enum dtmf_trigger_type trigger_
 	}
 	else {
 		// Trigger is already set. Do we want to delete it?
-		if (s->len == 0) {
+		if (!s || s->len == 0) {
 			// Shift down remaining items and adjust indexes
 			unsigned int idx = state - ml->dtmf_trigger_state;
 			for (unsigned int i = idx; i < ml->num_dtmf_triggers - 1; i++) {
