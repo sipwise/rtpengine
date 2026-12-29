@@ -43,7 +43,7 @@ error:
 	return -1;
 }
 
-static unsigned int packet_index(struct ssrc_entry_call *ssrc_ctx, const struct rtp_header *rtp,
+static unsigned int get_packet_index(struct ssrc_entry_call *ssrc_ctx, const struct rtp_header *rtp,
 		crypto_debug_string **cds)
 {
 	uint16_t seq;
@@ -56,7 +56,7 @@ static unsigned int packet_index(struct ssrc_entry_call *ssrc_ctx, const struct 
 	/* rfc 3711 section 3.3.1 */
 	unsigned int srtp_index = atomic_get_na(&ssrc_ctx->stats->ext_seq);
 	if (G_UNLIKELY(!srtp_index))
-		atomic_set_na(&ssrc_ctx->stats->ext_seq, srtp_index = seq);
+		srtp_index = seq;
 
 	/* rfc 3711 appendix A, modified, and sections 3.3 and 3.3.1 */
 	uint16_t s_l = (srtp_index & 0x00000000ffffULL);
@@ -79,7 +79,6 @@ static unsigned int packet_index(struct ssrc_entry_call *ssrc_ctx, const struct 
 	}
 
 	srtp_index = (uint64_t)(((v << 16) | seq) & 0xffffffffffffULL);
-	atomic_set_na(&ssrc_ctx->stats->ext_seq, srtp_index);
 
 	crypto_debug_printf(*cds, ", v %" PRIu32 ", ext seq %u", v, srtp_index);
 
@@ -101,6 +100,10 @@ void rtp_append_mki(str *s, struct crypto_context *c, crypto_debug_string *cds) 
 	crypto_debug_dump_raw(cds, p, c->params.mki_len);
 }
 
+static void update_index(struct ssrc_entry_call *ssrc_ctx, unsigned int idx) {
+	atomic_set_na(&ssrc_ctx->stats->ext_seq, idx);
+}
+
 /* rfc 3711, section 3.3 */
 int rtp_avp2savp(const struct rtp_header *rtp, str *s, str *payload, struct crypto_context *c,
 		struct ssrc_entry_call *ssrc_ctx)
@@ -116,7 +119,7 @@ int rtp_avp2savp(const struct rtp_header *rtp, str *s, str *payload, struct cryp
 		return -1;
 
 	g_autoptr(crypto_debug_string) cds = NULL;
-	index = packet_index(ssrc_ctx, rtp, &cds);
+	index = get_packet_index(ssrc_ctx, rtp, &cds);
 
 	crypto_debug_printf(cds, ", plain pl: ");
 	crypto_debug_dump(cds, payload);
@@ -141,6 +144,8 @@ int rtp_avp2savp(const struct rtp_header *rtp, str *s, str *payload, struct cryp
 		s->len += c->params.crypto_suite->srtp_auth_tag;
 	}
 
+	update_index(ssrc_ctx, index);
+
 	return 0;
 }
 
@@ -153,7 +158,7 @@ int rtp_update_index(const struct rtp_header *rtp, str *s, str *payload, struct 
 	if (G_UNLIKELY(!rtp))
 		return -1;
 	g_autoptr(crypto_debug_string) cds = NULL;
-	packet_index(ssrc, rtp, &cds);
+	update_index(ssrc, get_packet_index(ssrc, rtp, &cds));
 	return 0;
 }
 
@@ -173,7 +178,7 @@ int rtp_savp2avp(const struct rtp_header *rtp, str *s, str *payload, struct cryp
 		return -1;
 
 	g_autoptr(crypto_debug_string) cds = NULL;
-	index = packet_index(ssrc_ctx, rtp, &cds);
+	index = get_packet_index(ssrc_ctx, rtp, &cds);
 	if (srtp_payloads(&to_auth, &to_decrypt, &auth_tag, NULL,
 			c->params.session_params.unauthenticated_srtp ? 0 : c->params.crypto_suite->srtp_auth_tag,
 			c->params.mki_len,
@@ -232,7 +237,6 @@ int rtp_savp2avp(const struct rtp_header *rtp, str *s, str *payload, struct cryp
 decrypt_idx:
 	ilog(LOG_DEBUG, "Detected unexpected SRTP ROC reset (from %u to %u)",
 			atomic_get_na(&ssrc_ctx->stats->ext_seq), index);
-	atomic_set_na(&ssrc_ctx->stats->ext_seq, index);
 decrypt:;
 	int prev_len = to_decrypt.len;
 	if (c->params.session_params.unencrypted_srtp)
@@ -268,9 +272,10 @@ decrypt:;
 		if (guess != 0) {
 			ilog(LOG_DEBUG, "Detected unexpected SRTP ROC reset (from %u to %u)",
 					atomic_get_na(&ssrc_ctx->stats->ext_seq), index);
-			atomic_set_na(&ssrc_ctx->stats->ext_seq, index);
 		}
 	}
+
+	update_index(ssrc_ctx, index);
 
 	crypto_debug_printf(cds, ", dec pl: ");
 	crypto_debug_dump(cds, &to_decrypt);

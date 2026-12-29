@@ -5787,7 +5787,7 @@ error:
 }
 
 /* XXX shared code */
-static uint32_t rtp_packet_index(struct re_crypto_context *c,
+static uint32_t get_packet_index(struct re_crypto_context *c,
 		struct rtpengine_srtp *s, struct rtp_header *rtp,
 		int ssrc_idx,
 		struct ssrc_stats **ssrc_stats)
@@ -5833,8 +5833,6 @@ static uint32_t rtp_packet_index(struct re_crypto_context *c,
 	}
 
 	index = (v << 16) | seq;
-	if (ssrc_stats[ssrc_idx])
-		atomic_set(&ssrc_stats[ssrc_idx]->ext_seq, index);
 
 	spin_unlock_irqrestore(&c->lock, flags);
 
@@ -6705,7 +6703,8 @@ static uint32_t proxy_packet_srtp_encrypt(struct sk_buff *skb, struct re_crypto_
 	uint32_t pkt_idx;
 	unsigned int pllen;
 
-	pkt_idx = rtp_packet_index(ctx, srtp, rtp->rtp_header, ssrc_idx, ssrc_stats);
+	pkt_idx = get_packet_index(ctx, srtp, rtp->rtp_header, ssrc_idx, ssrc_stats);
+	update_packet_index(ctx, srtp, pkt_idx, ssrc_idx, ssrc_stats);
 	pllen = rtp->payload_len;
 	srtp_encrypt(ctx, srtp, rtp, pkt_idx);
 	srtp_authenticate(ctx, srtp, rtp, pkt_idx);
@@ -7305,7 +7304,7 @@ static int rtpengine46(struct sk_buff *oskb,
 		if (output_group_idx == -1u)
 			output_group_idx = g->target.ssrc_media_idx[ssrc_idx];
 
-		pkt_idx = rtp_packet_index(&g->decrypt_rtp, &g->target.decrypt, rtp.rtp_header, ssrc_idx,
+		pkt_idx = get_packet_index(&g->decrypt_rtp, &g->target.decrypt, rtp.rtp_header, ssrc_idx,
 				g->target.ssrc_stats);
 
 		// copy to decrypt/authenticate needed?
@@ -7344,6 +7343,8 @@ static int rtpengine46(struct sk_buff *oskb,
 
 		// everything passed, we will definitely handle this packet
 		nf_action = NF_DROP;
+		update_packet_index(&g->decrypt_rtp, &g->target.decrypt, pkt_idx, ssrc_idx,
+				g->target.ssrc_stats);
 
 		// if we haven't made a copy yet, we can use the original skb directly
 		if (!skb) {
