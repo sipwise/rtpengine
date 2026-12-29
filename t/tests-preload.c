@@ -39,6 +39,7 @@ typedef struct {
 
 #define MAX_SOCKETS 4096
 
+static pthread_mutex_t sockets_lock = PTHREAD_MUTEX_INITIALIZER;
 static socket_t real_sockets[MAX_SOCKETS];
 static unsigned int anon_sock_inc;
 
@@ -52,12 +53,13 @@ static pthread_mutex_t *__auto_lock(pthread_mutex_t *m) {
 	return m;
 }
 
-static void __auto_unlock(pthread_mutex_t **m) {
+static void unlock_guard(pthread_mutex_t **m) {
 	if (*m)
 		pthread_mutex_unlock(*m);
+	*m = NULL;
 }
 
-#define lock_guard(n, m) pthread_mutex_t *n  __attribute__((cleanup(__auto_unlock))) = __auto_lock(m)
+#define lock_guard(n, m) pthread_mutex_t *n  __attribute__((cleanup(unlock_guard))) = __auto_lock(m)
 
 
 static void do_init(void) __attribute__((constructor));
@@ -164,6 +166,9 @@ int socket(int domain, int type, int protocol) {
 		fprintf(stderr, "preload socket(): fd out of bounds (fd %i)\n", fd);
 		return fd;
 	}
+
+	lock_guard(g, &sockets_lock);
+
 	real_sockets[fd] = (socket_t) {
 		.used_domain = use_domain,
 		.wanted_domain = domain,
@@ -366,6 +371,8 @@ got_peer:
 }
 
 int bind(int fd, const struct sockaddr *addr, socklen_t addrlen) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	err = "fd out of bounds";
 	if (fd < 0 || fd >= MAX_SOCKETS)
@@ -494,6 +501,8 @@ static void path_unlink(const socket_t *s) {
 }
 
 int close(int fd) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	err = "fd out of bounds";
 	if (fd < 0 || fd >= MAX_SOCKETS)
@@ -526,6 +535,8 @@ do_close:
 }
 
 int getsockname(int fd, struct sockaddr *addr, socklen_t *addrlen) {
+	lock_guard(g, &sockets_lock);
+
 	check_bind(fd);
 
 	const char *err;
@@ -579,6 +590,8 @@ do_getsockname:
 }
 
 int getpeername(int fd, struct sockaddr *addr, socklen_t *addrlen) {
+	lock_guard(g, &sockets_lock);
+
 	check_bind(fd);
 
 	const char *err;
@@ -621,6 +634,8 @@ do_getpeername:
 }
 
 int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
+	lock_guard(g, &sockets_lock);
+
 	check_bind(fd);
 
 	socket_t *s = NULL;
@@ -664,14 +679,17 @@ int connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
 
 do_connect_warn:
 	fprintf(stderr, "preload connect(): %s (fd %i)\n", err, fd);
-do_connect:;
+do_connect:
+	unlock_guard(&g);
 	int ret = real_connect(fd, addr, addrlen);
+	lock_guard(f, &sockets_lock);
 	if (ret == 0 && s)
 		s->connected = 1;
 	return ret;
 }
 
 int accept4(int fd, struct sockaddr *addr, socklen_t *addrlen, int flags) {
+	lock_guard(g, &sockets_lock);
 	const char *err;
 
 	socket_t *s = NULL;
@@ -692,7 +710,9 @@ do_accept_warn:
 do_accept:;
 	struct sockaddr_un sun;
 	socklen_t sun_len = sizeof(sun);
+	unlock_guard(&g);
 	int new_fd = real_accept4(fd, (struct sockaddr *) &sun, &sun_len, flags);
+	lock_guard(f, &sockets_lock);
 	if (new_fd == -1)
 		return -1;
 	if (new_fd < 0 || new_fd >= MAX_SOCKETS || real_sockets[new_fd].open) {
@@ -729,6 +749,8 @@ int accept(int fd, struct sockaddr *addr, socklen_t *addrlen) {
 }
 
 int dup(int fd) {
+	lock_guard(g, &sockets_lock);
+
 	int ret = real_dup(fd);
 	if (fd < 0 || fd >= MAX_SOCKETS || ret < 0 || ret >= MAX_SOCKETS) {
 		fprintf(stderr, "preload dup(): fd out of bounds (%i/%i)\n", fd, ret);
@@ -739,6 +761,8 @@ int dup(int fd) {
 }
 
 int dup2(int oldfd, int newfd) {
+	lock_guard(g, &sockets_lock);
+
 	int ret = real_dup2(oldfd, newfd);
 	if (ret != newfd || oldfd < 0 || oldfd >= MAX_SOCKETS || newfd < 0 || newfd >= MAX_SOCKETS) {
 		fprintf(stderr, "preload dup(): fd out of bounds (%i/%i/%i)\n", oldfd, newfd, ret);
@@ -753,6 +777,8 @@ int dup2(int oldfd, int newfd) {
 }
 
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *addr, socklen_t *socklen) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	err = "fd out of bounds";
 	if (fd < 0 || fd >= MAX_SOCKETS)
@@ -766,6 +792,7 @@ ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *addr
 
 	struct sockaddr_un sun;
 	socklen_t sl = sizeof(sun);
+	unlock_guard(&g);
 	ssize_t ret = real_recvfrom(fd, buf, len, flags, (struct sockaddr *) &sun, &sl);
 
 	if (ret <= 0)
@@ -788,10 +815,13 @@ out:
 do_recvfrom_warn:
 	fprintf(stderr, "preload recvfrom(): %s (fd %i)\n", err, fd);
 do_recvfrom:
+	unlock_guard(&g);
 	return real_recvfrom(fd, buf, len, flags, addr, socklen);
 }
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	err = "fd out of bounds";
 	if (fd < 0 || fd >= MAX_SOCKETS)
@@ -813,6 +843,7 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
 		msg->msg_namelen = sizeof(sun);
 	}
 
+	unlock_guard(&g);
 	ssize_t ret = real_recvmsg(fd, msg, flags);
 
 	if (ret <= 0)
@@ -837,6 +868,7 @@ out:
 do_recvmsg_warn:
 	fprintf(stderr, "preload recvmsg(): %s (fd %i)\n", err, fd);
 do_recvmsg:
+	unlock_guard(&g);
 	return real_recvmsg(fd, msg, flags);
 }
 
@@ -902,6 +934,8 @@ static const struct sockaddr *addr_send_translate(const struct sockaddr *addr, i
 }
 
 ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *addr, socklen_t addrlen) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	check_bind(fd);
 	err = "fd out of bounds";
@@ -916,10 +950,13 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sock
 do_send_warn:
 	fprintf(stderr, "preload sendto(): %s (fd %i)\n", err, fd);
 do_send:
+	unlock_guard(&g);
 	return real_sendto(fd, buf, len, flags, addr, addrlen);
 }
 
 ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	check_bind(fd);
 	err = "fd out of bounds";
@@ -936,10 +973,13 @@ ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
 do_send_warn:
 	fprintf(stderr, "preload sendmsg(): %s (fd %i)\n", err, fd);
 do_send:
+	unlock_guard(&g);
 	return real_sendmsg(fd, &msg2, flags);
 }
 
 int setsockopt(int fd, int level, int optname, const void *optval, socklen_t optlen) {
+	lock_guard(g, &sockets_lock);
+
 	const char *err;
 	err = "fd out of bounds";
 	if (fd < 0 || fd >= MAX_SOCKETS)
@@ -986,6 +1026,8 @@ do_set:
 }
 
 int __open(const char *fn, int flags, mode_t mode, int (*rfn)(const char *, int, mode_t)) {
+	lock_guard(g, &sockets_lock);
+
 	unsigned int i;
 
 	for (i = 0; i < MAX_MOCK_FILES; i++) {
@@ -1064,6 +1106,8 @@ int open64(const char *fn, int flags, mode_t mode) {
 }
 
 ssize_t read(int fd, void *buf, size_t len) {
+	lock_guard(g, &sockets_lock);
+
 	if (fd < 0 || fd >= MAX_SOCKETS)
 		goto do_read;
 
@@ -1072,10 +1116,13 @@ ssize_t read(int fd, void *buf, size_t len) {
 		goto do_read;
 
 do_read:
+	unlock_guard(&g);
 	return real_read(fd, buf, len);
 }
 
 ssize_t write(int fd, const void *buf, size_t len) {
+	lock_guard(g, &sockets_lock);
+
 	if (fd < 0 || fd >= MAX_SOCKETS)
 		goto do_write;
 
@@ -1106,6 +1153,7 @@ ssize_t write(int fd, const void *buf, size_t len) {
 		int msg;
 		int code;
 	} n;
+	unlock_guard(&g);
 	ret = real_recvfrom(fd, &n, sizeof(n), 0, NULL, NULL);
 	assert(ret == sizeof(n));
 	assert(n.msg == MOCK_WRITE);
@@ -1113,5 +1161,6 @@ ssize_t write(int fd, const void *buf, size_t len) {
 	return len;
 
 do_write:
+	unlock_guard(&g);
 	return real_write(fd, buf, len);
 }
