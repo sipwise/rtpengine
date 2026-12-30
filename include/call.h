@@ -639,7 +639,6 @@ struct call_monologue {
 	sockfamily_t		*desired_family;
 	struct logical_intf	*logical_intf;
 	GHashTable 		*associated_tags;
-	GHashTable		*subscribers_ht;	/* for quick lookup */
 	medias_arr		*medias;
 	media_id_ht		media_ids;
 	struct session_bandwidth sdp_session_bandwidth;
