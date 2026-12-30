@@ -402,6 +402,9 @@ static bool dtmf_check_1_trigger(struct call_media *media, struct call_monologue
 	struct dtmf_trigger_state *state = &ml->dtmf_trigger_state[i];
 	struct dtmf_trigger_action *action = &dtmf_trigger_actions[state->type];
 
+	if (state->inactive)
+		return false;
+
 	if (state->matched >= state->trigger.len) // is the trigger done already?
 		return false;
 
