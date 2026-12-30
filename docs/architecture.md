@@ -145,27 +145,34 @@ The `__update_init_subscribers()` func  runs for the given `call_media`, whereas
 
 During actual packet handling and forwarding, only the `sink_handler` objects (and the `packet_stream` objects they are related to) are used, not the `media_subscription` objects.
 
-Processing of signaling event (offer/answer) to rtpengine,\
-in terms of using functionality looks as following (for one `call_monologue`):
+Processing of a signaling event (offer/answer) in rtpengine looks as following:
 
-* signaling event begins (offer / answer)
-* `monologue_offer_answer()` -> `__get_endpoint_map()` -> `stream_fd_new()`
-* in `stream_fd_new()` we initialize a new poller item (`poller_item`) and set its callbacks, `stream_fd_readable()` among them:
-```
-pi.readable = stream_fd_readable;
-```
-* the poller item is added to the poller of the call, `call->poller`:
-```
-struct poller *p = call->poller;
-rtpe_poller_add_item(p, &pi);
-```
-* each call gets its poller once, when it is created (`call_create()`), through the `rtpe_get_poller()`,\
-which picks one of the media pollers in `rtpe_pollers[]` in round-robin order.\
-By default there is a single poller shared by all threads. With `poller-per-thread` (always on with `io_uring`) there is one media poller per worker thread, plus a separate `rtpe_control_poller` for the control sockets.\
-So all media sockets of one call are handled by the same poller.
-* the poller item holds a reference to the `stream_fd` (`pi.obj`), which is released when the item is removed from the poller.
-* later, the `stream_fd_readable()` func (or `stream_fd_recv()` with `io_uring`) in its turn, will trigger the `stream_packet()` for RTP/RTCP packets processing
-* `monologue_offer_answer()` now continues processing and calls `update_init_subscribers()` for each media, which sets up the sinks of each packet stream as described above.
+* `call_offer_answer_ng()` parses the SDP body (with: `sdp_parse()`, `sdp_streams()`), gets the call and its two monologues (`call_get_mono_dialogue()`) and calls the `monologue_offer_answer()` func.
+* `monologue_offer_answer()` handles each SDP media section (see `stream_params`) and in its turn:
+  * gets or creates the sender and receiver `call_media` (see `__get_media()`).
+  * then the `__subscribe_medias_both_ways()` func replaces their offer/answer subscriptions, see [above](#call-monologue-and-handling-of-media-subscriptions).
+  * and the `media_update_*()` and `media_set_*()` funcs take over the SDP attributes, the `codecs_offer_answer()` func sets up the codec handlers, then crypto, local interface and ICE setup follow.
+  * next, the `__get_endpoint_map()` func finds or allocates the endpoint map of the receiver media, e.g. the local interfaces and the number of ports to be used. Important, no sockets are opened at this point.
+  * then the `update_init_subscribers()` func sets up the sinks of the packet streams, as described above.
+* after all media sections, the BUNDLE groups are settled and the ports are opened:\
+`monologue_open_ports()` -> `media_open_ports()` -> `get_consecutive_ports()` (or `get_specific_ports()`) -> `stream_fd_new()` for each socket:
+  * in `stream_fd_new()` we initialize a new poller item (`poller_item`) and set its callbacks, `stream_fd_readable()` among them:
+  ```
+  pi.readable = stream_fd_readable;
+  ```
+  * the poller item is added to the poller of the call, `call->poller`:
+  ```
+  struct poller *p = call->poller;
+  rtpe_poller_add_item(p, &pi);
+  ```
+  * each call gets its poller once, when it is created (`call_create()`), through the `rtpe_get_poller()`,\
+  which picks one of the media pollers in `rtpe_pollers[]` in round-robin order.\
+  By default there is a single poller shared by all threads. With `poller-per-thread` (always on with `io_uring`) there is one media poller per worker thread, plus a separate `rtpe_control_poller` for the control sockets.\
+  So, all media sockets of one call are handled by the same poller.
+  * the poller item holds a reference to the `stream_fd` (`pi.obj`), which is released when the item is removed from the poller.
+* the `__assign_stream_fds()` func then attaches the `stream_fd` objects to the packet streams of the media.
+* and the `monologue_bundle_set_sinks()` func points the sinks of BUNDLEd medias to the streams of the BUNDLE head (`bundle_sink`), and `monologue_media_start()` starts ICE and the media state machine.
+* later, the `stream_fd_readable()` func (or `stream_fd_recv()` with `io_uring`) in its turn, will trigger the `stream_packet()` for RTP/RTCP packets processing.
 
 ![alt text](images/pic2_signaling_sinks.png "Picture 2")
 
