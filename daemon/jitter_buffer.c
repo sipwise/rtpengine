@@ -568,7 +568,7 @@ static void __jb_send_now(struct timerthread_queue *ttq, void *p) {
 	struct jb_packet *cp = p;
 
 	set_jitter_values(&cp->mp);
-	play_buffered(p);
+	play_buffered(cp);
 }
 
 // jb and call are not locked

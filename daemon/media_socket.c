@@ -4267,7 +4267,6 @@ void play_buffered(struct jb_packet *cp) {
 	ZERO(phc);
 	phc.mp = cp->mp;
 	phc.s = cp->mp.raw;
-	//phc.buffered_packet = buffered;
 	stream_packet(&phc);
 	jb_packet_free(&cp);
 }

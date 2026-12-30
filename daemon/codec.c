@@ -3400,7 +3400,7 @@ static void __buffer_delay_raw(struct delay_buffer *dbuf, struct codec_handler *
 
 	// also copy packet payload
 	dframe->mp.raw = mp->raw;
-	dframe->mp.raw.s = g_malloc(mp->raw.len + RTP_BUFFER_TAIL_ROOM);
+	dframe->mp.raw.s = bufferpool_alloc(media_bufferpool, mp->raw.len + RTP_BUFFER_TAIL_ROOM);
 	memcpy(dframe->mp.raw.s, mp->raw.s, mp->raw.len);
 
 	LOCK(&dbuf->lock);
@@ -3558,7 +3558,7 @@ static void send_buffered(struct media_packet *mp, unsigned int log_sys) {
 
 static void delay_frame_free(struct delay_frame *dframe) {
 	av_frame_free(&dframe->frame);
-	g_free(dframe->mp.raw.s);
+	bufferpool_unref(dframe->mp.raw.s);
 	media_packet_release(&dframe->mp);
 	ssrc_entry_release(dframe->ch);
 	ssrc_entry_release(dframe->input_ch);
