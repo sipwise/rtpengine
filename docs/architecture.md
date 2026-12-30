@@ -204,6 +204,17 @@ The source medias are selected by the `medias_match()` one participant, a `from-
 
 ---
 
+Egress subscriptions
+--------------------
+
+A `subscribe request` with the `egress` flag creates subscriptions with `attrs.egress` set. The subscriber then receives the media of the source as it leaves rtpengine towards the regular sinks of the source, e.g. after transcoding and other output processing, not as it was received.
+
+* the `__streams_set_sinks()` func adds egress subscribers to the `rtp_mirrors` list of the source packet stream instead of `rtp_sinks`, and adds no RTCP sinks for them.
+* the `stream_packet()` func in its turn, once a packet has been prepared for a regular sink, a copy of that output is encrypted for and sent to every entry of `rtp_mirrors` ("egress mirroring"). And RTCP is never mirrored.
+* the `kernelize()` passes the mirrors to the kernel as additional RTP outputs.
+
+---
+
 Mutexes, locking, reference counting
 ------------------------------------
 
