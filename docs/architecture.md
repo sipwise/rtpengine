@@ -186,6 +186,24 @@ For more information regarding signaling events, see [Signaling events, addition
 
 ---
 
+Publish, subscribe and unsubscribe
+----------------------------------
+
+Besides offer/answer, media subscriptions can be created directly. This makes one-to-many media possible: one source media, any number of subscribers, each with its own `sink_handler`, codec handler and transcoding if needed.\
+For the messages themselves see the [NG control protocol](ng_control_protocol.md#publish-message).
+
+* `publish`: `call_publish_ng()` -> `monologue_publish()`.\
+A monologue is created from a `sendonly` SDP alone, without a peer and without subscriptions. rtpengine answers it with a locally generated `recvonly` SDP. Its medias are the sources others can subscribe to.
+* `subscribe request`: `call_subscribe_request_ng()` -> `monologue_subscribe_request()`.\
+The source medias are selected by the `medias_match()` one participant, a `from-tags` list, or `all`. The destination monologue (`to-tag`, generated if absent) first loses its existing subscriptions, then gets one `call_media` per source media, subscribed to it with `add_media_subscription()`. These subscriptions are not `offer_answer`. With `rtcp-mirror` a reverse, RTCP-only subscription is added as well. The reply carries an offer SDP built from the source medias.
+* `subscribe answer`: `monologue_subscribe_answer()` takes over the answer SDP of the subscriber, sets up the codec handlers in both directions and the sinks of both medias (`update_init_subscribers()`). Media forwarding starts here.
+* `unsubscribe`: `monologue_unsubscribe()` removes the subscriptions of the `to-tag` monologue: from all sources, or with `directional` and a `from-tag` from that source only. Without a source the monologue is destroyed as well.
+
+`connect` uses the same mechanism (`monologue_connect()`, `dialogue_connect()`). Without `directional` it subscribes the medias both ways as an offer/answer pair (see `__subscribe_medias_both_ways()`), with `directional` it only adds one-way subscriptions (see `add_media_subscription()`).\
+`inject start` is a directional `connect` with the `inject` attribute, and `inject stop` removes it again.
+
+---
+
 Mutexes, locking, reference counting
 ------------------------------------
 
