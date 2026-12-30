@@ -1,2 +1,3 @@
 etc/rtpengine.conf /etc/rtpengine/
 usr/bin/rtpengine
+usr/libexec/rtpengine/rtpengine_tc.bpf.o

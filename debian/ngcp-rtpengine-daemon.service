@@ -61,12 +61,13 @@ CapabilityBoundingSet=
 # * CAP_FOWNER => for chmod-ing e.g. /run/rtpengine/
 # * CAP_NET_ADMIN => for network-related operations
 # * CAP_SYS_NICE => for e.g. setpriority usage
-#CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_SETGID CAP_SETUID CAP_FOWNER CAP_NET_ADMIN CAP_SYS_NICE
+# * CAP_BPF => for loading the eBPF program used by --tc-offload-interfaces
+#CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_SETGID CAP_SETUID CAP_FOWNER CAP_NET_ADMIN CAP_SYS_NICE CAP_BPF
 
 # Service process does not receive ambient capabilities
 # NOTE: we need caps for running as non-root user
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_NICE
-AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_NICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_NICE CAP_BPF
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_NICE CAP_BPF
 
 # Service has no access to other software's temporary files
 PrivateTmp=true
@@ -119,11 +120,13 @@ LimitMEMLOCK=8388608
 # Restrict system calls that are allowed to be executed
 # NOTE: @system-service => reasonable set of system calls used by common system services
 SystemCallFilter=@system-service
+# NOTE: bpf is not part of @system-service, needed for --tc-offload-interfaces
+SystemCallFilter=bpf
 # NOTE: return with ENOSYS instead of terminating the process immediately
 SystemCallErrorNumber=ENOSYS
 
 # All system calls except the listed ones will be logged
-SystemCallLog=~@system-service seccomp
+SystemCallLog=~@system-service bpf seccomp
 
 [Install]
 WantedBy=multi-user.target
