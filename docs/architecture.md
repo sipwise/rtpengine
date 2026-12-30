@@ -239,6 +239,21 @@ SSRC tracking and RTP header extensions use the tables of the head, and the `ker
 
 ---
 
+Checkpoint and rollback
+-----------------------
+
+The dialogue can be restored to its last completed offer/answer state, when the offer has already been applied but then gets rejected in the signalling.\
+See the `track state` flag and the [`rollback` message](ng_control_protocol.md#rollback-message) in the NG control protocol.
+
+* Each monologue may own a `struct call_checkpoint` (see `ml->checkpoint`): a `pending` flag and a `snapshot`. The snapshot is the monologue state (medias, streams, subscriptions, etc.) encoded with the redis JSON serialization (see `redis_snapshot_encode()`), but so far kept in memory only.
+* For the offer, the `call_offer_answer_ng()` func calls the `call_checkpoint_offer()` before the `monologue_offer_answer()`. Both monologues are checkpointed if the `track state` is given, or, if either of them already has a checkpoint. While a checkpoint is pending, further offers keep it, so it always holds the last completed state.
+* The successful answer commits the exchange: the `call_checkpoint_answer()` func then drops the pending snapshots.
+* The `rollback` message calls the `call_checkpoint_rollback()` -> `redis_snapshot_apply()`. It restores the medias, then the monologues and their subscriptions, re-initialises the sinks (see `update_init_monologue_subscribers()`) and finally restores the packet streams.
+* Sockets and endpoint maps allocated for the rejected offer are not released, they are freed with the call.
+* The `call_merge()` func discards the checkpoints of the merged-in call (see `call_checkpoint_free_all()`), as its unique ids, which the snapshot refers to, are renumbered.
+
+---
+
 Mutexes, locking, reference counting
 ------------------------------------
 
