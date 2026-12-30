@@ -608,8 +608,7 @@ static void rec_pcap_meta_finish_file(call_t *call) {
 	time_t end = rtpe_now / 1000000;
 	char timebuffer[20];
 	struct tm timeinfo;
-	int64_t terminate;
-	terminate = call->monologues.head->terminated;
+	int64_t terminate = call->monologues.head ? call->monologues.head->terminated : 0;
 	fprintf(recording->pcap.meta_fp, "\nTimestamp terminated ms(first monologue): %.3lf", terminate / 1000.);
 	if (localtime_r(&start, &timeinfo) == NULL) {
 		ilog(LOG_ERROR, "Cannot get start local time, while cleaning up recording meta file: %s", strerror(errno));
