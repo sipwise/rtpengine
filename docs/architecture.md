@@ -215,6 +215,30 @@ A `subscribe request` with the `egress` flag creates subscriptions with `attrs.e
 
 ---
 
+BUNDLE
+------
+
+With BUNDLE (RFC 9143) several media sections of one participant share one transport, e.g. the same sockets.\
+It is enabled per message by the `BUNDLE` flag list (`accept`, `offer`, `require`, `strict`, `reject`), see the [NG control protocol](ng_control_protocol.md).
+
+`call_media->bundle` points to the head of the BUNDLE group the media belongs to. The head points to itself, and `NULL` means not bundled.
+
+The groups are settled after all media sections have been processed (in `monologue_offer_answer()`, and similarly for publish and subscribe):
+* the `monologue_bundle_accept()`, for the received SDP, it takes over the groups from `a=group:BUNDLE` (`flags->bundles`) and marks the medias `BUNDLE_ONLY`.
+* the `monologue_bundle_offer()`, for the SDP sent out, with `BUNDLE=offer` or `require` it puts all enabled medias that have a MID into one group, the first one being the head, and makes sure they all offer the MID header extension (`monologue_bundle_mid()`).
+* the `monologue_bundle_check_consistency()` and `monologue_bundle_check_heads()` take out the medias that cannot be bundled, different number of streams, rejected media, mismatching MID extension, payload types not unique within the group, or a head that is not bundled itself.
+* the `media_open_ports()` func opens no sockets for `BUNDLE_ONLY` medias other than the head `monologue_bundle_set_fds()` gives them the `stream_fd` objects of the head instead, and shuts down their own ICE agent and DTLS.
+* the `monologue_bundle_set_sinks()` sets the `bundle_sink` of each `sink_handler` to the matching packet stream of the head, which is where the packets are actually sent from.
+
+Incoming packets arrive on the sockets of the head and are demultiplexed to their media (see `media_packet_reset_media()`):
+* by the MID RTP header extension (see `rtp_ext_mid_parse()`, through `monologue->media_ids`),
+* otherwise by the payload type, through the `pt_media` table of the head (`media_packet_demux_pt()`),
+* and, once known, the SSRC remembers its media (`ssrc_in->media`).
+
+SSRC tracking and RTP header extensions use the tables of the head, and the `kernelize()` acts on the stream of the head, passing the payload type and MID mapping of the whole group to the kernel.
+
+---
+
 Mutexes, locking, reference counting
 ------------------------------------
 
