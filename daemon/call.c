@@ -5965,6 +5965,10 @@ static bool call_merge(call_t *call, call_t *call2) {
 	ilog(LOG_DEBUG, "Merging call " STR_FORMAT_M " into " STR_FORMAT_M,
 			STR_FMT_M(&call2->callid), STR_FMT_M(&call->callid));
 
+	// recording + merged calls are not supported
+	recording_stop(call);
+	recording_stop(call2);
+
 	call_memory_arena_set(call);
 
 	// move buffers
