@@ -150,18 +150,21 @@ in terms of using functionality looks as following (for one `call_monologue`):
 
 * signaling event begins (offer / answer)
 * `monologue_offer_answer()` -> `__get_endpoint_map()` -> `stream_fd_new()`
-* in `stream_fd_new()` we initialize a new poller item (`poller_item`),\
-and then using the `stream_fd_readable()`, the `pi.readable` member is set:
+* in `stream_fd_new()` we initialize a new poller item (`poller_item`) and set its callbacks, `stream_fd_readable()` among them:
 ```
 pi.readable = stream_fd_readable;
 ```
-* in the `main.h` header, there is a globally defined poller, to which we add a newly initialized poller item, like this:
+* the poller item is added to the poller of the call, `call->poller`:
 ```
-struct poller *p = rtpe_poller;
-poller_add_item(p, &pi);
+struct poller *p = call->poller;
+rtpe_poller_add_item(p, &pi);
 ```
-* poller will be used to later destroy this reference-counted object
-* later, the `stream_fd_readable()` in its turn, will trigger the `stream_packet()` for RTP/RTCP packets processing
+* each call gets its poller once, when it is created (`call_create()`), through the `rtpe_get_poller()`,\
+which picks one of the media pollers in `rtpe_pollers[]` in round-robin order.\
+By default there is a single poller shared by all threads. With `poller-per-thread` (always on with `io_uring`) there is one media poller per worker thread, plus a separate `rtpe_control_poller` for the control sockets.\
+So all media sockets of one call are handled by the same poller.
+* the poller item holds a reference to the `stream_fd` (`pi.obj`), which is released when the item is removed from the poller.
+* later, the `stream_fd_readable()` func (or `stream_fd_recv()` with `io_uring`) in its turn, will trigger the `stream_packet()` for RTP/RTCP packets processing
 * `monologue_offer_answer()` now continues processing and calls `update_init_subscribers()` for each media, which sets up the sinks of each packet stream as described above.
 
 ![alt text](images/pic2_signaling_sinks.png "Picture 2")
