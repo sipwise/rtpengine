@@ -1778,6 +1778,8 @@ transcode:
 			sink_pt->codec_opts = call_str_cpy(&reverse_pt->codec_opts);
 	}
 	c->is_transcoding = true;
+	if (pt->codec_def->supplemental)
+		pt->for_transcoding = true;
 	if (!c->use_audio_player)
 		__make_transcoder(handler, sink_pt, c->output_transcoders,
 				sink_dtmf_pt ? sink_dtmf_pt->payload_type : -1,
