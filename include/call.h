@@ -609,14 +609,16 @@ TYPED_GPTRARRAY(medias_arr, struct call_media)
 
 
 /**
- * Half a dialogue.
+ * Monologue is half a dialogue.
  * Protected by call->master_lock, except the RO elements.
- * 
- * call_monologue (call participant) contains a list of subscribers
- * and subscriptions, which are other call_monologue's.
- * 
- * These lists are mutual.
- * A regular A/B call has two call_monologue objects with each subscribed to the other.
+ *
+ * `call_monologue` (call participant) owns its `call_media` objects in `medias`.
+ * The subscriptions are kept per media, not per monologue, and each `call_media` has
+ * `media_subscriptions` (its sources) and `media_subscribers` (its sinks),
+ * for more details see see `media_subscription` struct.
+ *
+ * Any regular A to B call has two `call_monologue` objects, whose medias are
+ * subscribed to each other.
  */
 struct call_monologue {
 	call_t			*call;			/* RO */

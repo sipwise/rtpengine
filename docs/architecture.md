@@ -80,45 +80,70 @@ For more information about the RTP packets processing see [RTP packets processin
 
 ---
 
-Call monologue and handling of call subscriptions
--------------------------------------------------
+Call monologue and handling of media subscriptions
+--------------------------------------------------
 
-Each `call_monologue` (call participant) contains a list of subscribers and subscriptions,\
-which are other `call_monologue`'s. These lists are mutual.\
-A regular A/B call has two `call_monologue` objects with each subscribed to the other.\
-So that, one `call_monologue` = half of a dialog.
+Each `call_monologue` is one call participant, e.g. half of the dialog.\
+It owns its media sections (`call_media` objects) in the `medias` array
+and each `call_media` points back to its monologue.
 
-Subscribers of certain monologue — are other monologues, which will receive the media sent by the source monologue.
+Subscriptions belong to the media sections (so not to the monologues,\
+that's the older concept, which was deprecated long time ago).\
+A `call_media` subscribes to another `call_media` in order to receive its media stream.\
+A regular A to B call with a single audio stream has two `call_media` objects,
+each subscribed to the other one.
 
-The list of subscriptions is a list of `call_subscription` objects which contain flags and attributes.
+Each `call_media` keeps both sides of its subscriptions:
+* `media_subscriptions`, these are the medias it is subscribed to, e.g. its sources
+* `media_subscribers`, these are the medias subscribed to it, e.g. its sinks, which receive its media
+* `media_subscriptions_ht` and `media_subscribers_ht`, are the hash tables keyed by the other `call_media`, for quick lookup in the two queues mentioned above
 
-_NOTE: Flags and attributes can be used, for example, to mark a subscription as an egress subscription._
+Both queues hold `media_subscription` structs, whereas:
+* `media`, is the `call_media` on the other side.
+* `monologue`, is the `call_monologue` that media belongs to.
+* `attrs`, the flags of the subscription (`struct sink_attrs`).
+* `reverse`, the matching entry on the other side.
 
-![alt text](images/pic1_rtp_engine_architecture.png "Picture 1")
+Every subscription is therefore stored twice, once in the `media_subscriptions` of the subscriber, and once in the `media_subscribers` of the source.\
+The two entries point to each other through the `reverse`.
 
-_On the diagram above you can clearly see how monologues and hence subscriptions are correlated._
+![alt text](images/pic1_media_subscriptions.png "Picture 1")
 
-A handling of call subscriptions is implemented in the `call.c` file.\
-In this regard, one of the most important functions here is `__add_subscription()`.
+The flags carried on a subscription (`struct sink_attrs`, see `media_socket.h`):
+* `offer_answer`, created by an offer/answer exchange. Always bi-directional and exclusive, a new exchange replaces it. Such subscriptions are kept at the head of both queues.
+* `egress`, set by the subscribe request with the `egress` flag. The RTP of the source reaches the subscriber through `rtp_mirrors` instead of `rtp_sinks`, and no RTCP is forwarded.
+* `rtcp_only`, set on the reverse subscription created by the subscribe request with `rtcp-mirror`. Only RTCP is forwarded, RTP is dropped.
+* `transcoding`, set by the codec handlers when the media between the two sides is transcoded.
+* `inject`, set by the inject start. It enables the implicit audio player of the subscriber.
+* `block_media` and `silence_media`, they are set by the `block media` and `silence media` given a `to-tag` or `to-label`. The media is blocked or replaced by silence towards this subscriber only.
 
-A transfer of flags/attributes from the subscription (`call_subscription`) to the correlated sink handlers (`sink_handler` objects list) is done using the `__init_streams()` through the `__add_sink_handler()`.
+API of media subscriptions is implemented by the `call.c`. Mainly:
+* `add_media_subscription()`, creates the pair of entries, linked through `reverse`.
+* `__subscribe_medias_both_ways()`, the offer/answer case, it replaces the existing offer/answer subscriptions with a bi-directional pair.
+* `unsubscribe_media()` and `__media_do_unsubscribe()`, removes a pair of entries.
+* `call_get_media_subscription()`, the hash table lookup.
 
 ---
 
 Signaling events
 ----------------
 
-During signalling events (e.g. offer/answer handshake), the list of subscriptions for each `call_monologue` is used to create the list of `rtp_sink` and `rtcp_sink` sinks given in each `packet_stream`. Each entry in these lists is a `sink_handler` object, which again contains flags and attributes.
+During signalling events (e.g. offer/answer, subscribe, connect), the `media_subscribers` of each `call_media` are used to create the sink lists of each of its `packet_stream` objects:
+* `rtp_sinks`, these are destinations for RTP.
+* `rtcp_sinks`, these are destinations for RTCP (not for egress subscriptions).
+* `rtp_mirrors`, these are destinations for copied RTP of egress subscriptions.
+
+Each entry in these lists is a `sink_handler` object. It points to the destination `packet_stream` of the subscriber (`sink` and `bundle_sink` for the BUNDLE head), to the `streamhandler` and carries a copy of the subscription's `attrs`.
 
 _NOTE: ‘sink’ - is literally a sink, as in drain. Basically an output or destination for a media/packet stream._
 
-During the execution, the function `__update_init_subscribers()` goes through the list of subscribers,\
-through each media section and each packet stream, and sets up the list of sinks for each packet stream, via `__init_streams()`.
+The `__update_init_subscribers()` func  runs for the given `call_media`, whereas:
+* `__init_streams()` sets the stream flags and endpoints of its packet streams.
+* `__reset_streams()` clears their sink lists.
+* for each entry in `media_subscribers`, `__streams_set_sinks()` adds `sink_handler` entries pointing to the packet streams of the subscriber, through `__add_sink_handler()`, each with a copy of `ms->attrs`.
+* it then recurses into all subscribers and all subscriptions of the media. And the `update_iter` prevents visiting a media twice.
 
-This populates the list of `rtp_sinks` and `rtcp_sinks` for each packet stream.
-
-Flags and attributes from the `call_subscription` objects are copied into the according sink_handler object(s).\
-During actual packet handling and forwarding, only the `sink_handler` objects (and the packet_stream objects they related to) are used, not the `call_subscription` objects.
+During actual packet handling and forwarding, only the `sink_handler` objects (and the `packet_stream` objects they are related to) are used, not the `media_subscription` objects.
 
 Processing of signaling event (offer/answer) to rtpengine,\
 in terms of using functionality looks as following (for one `call_monologue`):
@@ -137,9 +162,9 @@ poller_add_item(p, &pi);
 ```
 * poller will be used to later destroy this reference-counted object
 * later, the `stream_fd_readable()` in its turn, will trigger the `stream_packet()` for RTP/RTCP packets processing
-* `monologue_offer_answer()` now continues processing and calls `update_init_subscribers()` to go through the list of subscribers (through related to them media and each packet stream) and using `__init_streams()` sets up sinks for each stream.
+* `monologue_offer_answer()` now continues processing and calls `update_init_subscribers()` for each media, which sets up the sinks of each packet stream as described above.
 
-![alt text](images/pic2_rtp_engine_architecture.png "Picture 2")
+![alt text](images/pic2_signaling_sinks.png "Picture 2")
 
 Then, each `sink_handler` points to the correlated egress packet_stream and also to the `streamhandler`.\
 The `streamhandler` in its turn is responsible for handling an encryption, primarily based on the transport protocol used.
