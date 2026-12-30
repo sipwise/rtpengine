@@ -833,7 +833,7 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
 	if (s->used_domain != AF_UNIX || s->wanted_domain == AF_UNIX)
 		goto do_recvmsg;
 
-	struct sockaddr_un sun;
+	struct sockaddr_un sun = {0};
 	struct sockaddr *sa_orig = NULL;
 	socklen_t sa_len;
 	if (msg->msg_name) {
