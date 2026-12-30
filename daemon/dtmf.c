@@ -305,7 +305,8 @@ void dtmf_trigger_set(struct call_monologue *ml, enum dtmf_trigger_type trigger_
 		// Replace existing trigger below
 	}
 
-	ilog(LOG_DEBUG, "Setting DTMF trigger '%s' (at idx %u) to '" STR_FORMAT "'",
+	ilog(LOG_DEBUG, "Setting %sDTMF trigger '%s' (at idx %u) to '" STR_FORMAT "'",
+			inactive ? "inactive " : "",
 			dtmf_trigger_types[trigger_type],
 			(unsigned int) (state - ml->dtmf_trigger_state), STR_FMT(s));
 
