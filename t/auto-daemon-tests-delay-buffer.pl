@@ -8,6 +8,8 @@ use NGCP::Rtpengine::AutoTest;
 use Test::More;
 use POSIX;
 
+$ENV{RTPENGINE_EXTENDED_TESTS} or exit();
+
 
 autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1
 			-n 2223 -c 12345 -f -L 7 -E -u 2222))

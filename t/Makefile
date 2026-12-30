@@ -259,6 +259,8 @@ daemon-tests: \
 	daemon-tests-redis-tls \
 	daemon-tests-dtmf-supplemental \
 	daemon-tests-dtx-dtmf-pt \
+	daemon-tests-delay-buffer \
+	daemon-tests-delay-timing \
 	#
 
 daemon-test-deps:	tests-preload.so
