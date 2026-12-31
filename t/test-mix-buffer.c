@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <libavutil/samplefmt.h>
 #include <string.h>
+#include <unistd.h>
 #include "statistics.h"
 
 
@@ -626,6 +627,29 @@ int main(void) {
 	mix_buffer_read_slow(&mb, full, 50);
 	assert(memcmp(full, (int16_t[]){101,102,103,104,105, 100,100,100,100,100}, 20) == 0);
 	assert(full[49] == 100);
+
+	mix_buffer_destroy(&mb);
+
+	// a new source whose delay ends exactly at the end of the buffer
+
+	memset(&mb, 0, sizeof(mb));
+	ret = mix_buffer_init(&mb, AV_SAMPLE_FMT_S16, 500, 1, 100, 10); // 50 samples, 5 samples delay
+	assert(ret == true);
+
+	p = mix_buffer_read_fast(&mb, 45, &size);
+	assert(p != NULL);
+
+	alarm(5); // the write must return
+	ret = mix_buffer_write(&mb, 0x1234, (int16_t[]){1,2,3,4,5}, 5);
+	alarm(0);
+	assert(ret == true);
+
+	p = mix_buffer_read_fast(&mb, 5, &size);
+	assert(p != NULL);
+	assert(memcmp(p, (int16_t[]){0,0,0,0,0}, 10) == 0);
+	p = mix_buffer_read_fast(&mb, 5, &size);
+	assert(p != NULL);
+	assert(memcmp(p, (int16_t[]){1,2,3,4,5}, 10) == 0);
 
 	mix_buffer_destroy(&mb);
 
