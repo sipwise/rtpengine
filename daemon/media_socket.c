@@ -87,6 +87,7 @@ struct late_port_release {
 	socket_t socket;
 	struct port_pool *pp;
 	ports_q pp_links;
+	const struct port_ops *ops;
 };
 
 struct interface_stats_interval {
@@ -687,7 +688,7 @@ bool is_local_endpoint(const struct intf_address *addr, unsigned int port) {
 	while (l) {
 		intf = l->data;
 		spec = intf->spec;
-		if (spec->port_pool.min <= port && spec->port_pool.max >= port)
+		if (spec->ops->is_local(spec, port))
 			return true;
 		l = l->next;
 	}
@@ -964,6 +965,7 @@ static void __interface_append(struct intf_config *ifa, sockfamily_t *fam, bool 
 		spec->port_pool.free_ports = g_new0(ports_list *, ifa->port_max - ifa->port_min + 1);
 		spec->port_pool.min = ifa->port_min;
 		spec->port_pool.max = ifa->port_max;
+		spec->ops = &pool_port_ops;
 
 		mutex_init(&spec->port_pool.free_list_lock);
 
@@ -1125,6 +1127,7 @@ static void release_port_poller(struct socket_port_link *spl, struct poller *pol
 	lpr->link = (ports_release_list) { .data = lpr };
 	lpr->pp = spl->pp;
 	lpr->pp_links = spl->links;
+	lpr->ops = spl->ops;
 	if (!poller)
 		release_port_push(lpr);
 	else {
@@ -1140,7 +1143,7 @@ static void release_port(struct socket_port_link *spl) {
  * Logic responsible for devastating the `ports_to_release` queue.
  * It's being called by main poller.
  */
-static void release_port_now(socket_t *r, ports_q *list, struct port_pool *pp) {
+static void pool_port_close(socket_t *r, ports_q *list, struct port_pool *pp) {
 	unsigned int port = r->local.port;
 
 	dbg_int("Trying to release the port '%u'", port);
@@ -1175,7 +1178,7 @@ enum thread_looper_action release_closed_sockets(void) {
 		while (ports_left.length) {
 			__auto_type lpr_link = t_queue_pop_head_link(&ports_left);
 			__auto_type lpr = lpr_link->data;
-			release_port_now(&lpr->socket, &lpr->pp_links, lpr->pp);
+			lpr->ops->close(&lpr->socket, &lpr->pp_links, lpr->pp);
 			g_free(lpr);
 		}
 	}
@@ -1234,7 +1237,7 @@ static bool open_port_link_sockets(socket_port_q *out, struct intf_spec *spec, c
 	return true;
 }
 
-struct socket_port_link get_specific_port(unsigned int port,
+static struct socket_port_link pool_get_port(unsigned int port,
 		struct intf_spec *spec, const str *label)
 {
 	if (!port_is_in_range(&spec->port_pool, port)) {
@@ -1268,7 +1271,7 @@ struct socket_port_link get_specific_port(unsigned int port,
  * @param spec, interface specifications
  * @param out, a list of sockets for this particular session (not a global list)
  */
-static bool __get_consecutive_ports(socket_port_q *out, unsigned int num_ports,
+static bool pool_get_ports(socket_port_q *out, unsigned int num_ports,
 		struct intf_spec *spec, const str *label)
 {
 	unsigned int allocation_attempts = 0, available_ports = 0, additional_port = 0, port = 0;
@@ -1407,7 +1410,7 @@ bool get_specific_ports(socket_port_q *out, unsigned int num_ports, unsigned int
 	}
 
 	for (unsigned int i = 0; i < num_ports; i++) {
-		__auto_type spl = get_specific_port(port + i, loc->spec, label);
+		__auto_type spl = loc->spec->ops->get_port(port + i, loc->spec, label);
 		if (!spl.socket.family) {
 			ilog(LOG_ERR, "Failed to open requested local port %u on interface %s",
 					port + i, sockaddr_print_buf(&loc->spec->local_address.addr));
@@ -1422,10 +1425,16 @@ bool get_specific_ports(socket_port_q *out, unsigned int num_ports, unsigned int
 	return true;
 }
 
+struct socket_port_link get_specific_port(unsigned int port,
+		struct intf_spec *spec, const str *label)
+{
+	return spec->ops->get_port(port, spec, label);
+}
+
 bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, struct local_intf *loc,
 		const str *label)
 {
-	return __get_consecutive_ports(out, num_ports, loc->spec, label);
+	return loc->spec->ops->get_ports(out, num_ports, loc->spec, label);
 }
 
 void free_sfd_intf_list(struct sfd_intf_list *il) {
@@ -2020,6 +2029,8 @@ static void kernelize(struct packet_stream *stream) {
 	if (call->recording != NULL && !selected_recording_method->kernel_support)
 		goto no_kernel;
 	if (!kernel.is_wanted)
+		goto no_kernel;
+	if (!stream->selected_sfd->spl.ops->kernel)
 		goto no_kernel;
 	if (!kernel.is_open) {
 		ilog(LOG_WARNING, "No support for kernel packet forwarding available "
@@ -4180,9 +4191,51 @@ static void stream_fd_writeable(int fd, void *p) {
 }
 
 
+static void pool_attach(stream_fd *sfd) {
+	struct poller *p = sfd->call->poller;
+	struct poller_item pi = {
+		.u.fd = sfd->socket.fd,
+		.obj = &sfd->obj,
+		.readable = stream_fd_readable,
+		.writeable = stream_fd_writeable,
+		.recv = stream_fd_recv,
+		.closed = stream_fd_closed,
+	};
+
+	if (!rtpe_poller_add_item(p, &pi))
+		ilog(LOG_ERR, "Failed to add stream_fd to poller");
+	else
+		sfd->poller = p;
+
+	RWLOCK_W(&local_media_socket_endpoints_lock);
+	t_hash_table_replace(local_media_socket_endpoints, &sfd->socket.local, obj_get(sfd));
+}
+
+static void pool_detach(stream_fd *sfd) {
+	RWLOCK_W(&local_media_socket_endpoints_lock);
+	stream_fd *ent = t_hash_table_lookup(local_media_socket_endpoints, &sfd->socket.local);
+	if (ent == sfd)
+		t_hash_table_remove(local_media_socket_endpoints,
+				&sfd->socket.local); // releases reference
+}
+
+static bool pool_is_local(const struct intf_spec *spec, unsigned int port) {
+	return port_is_in_range(&spec->port_pool, port);
+}
+
+const struct port_ops pool_port_ops = {
+	.get_ports = pool_get_ports,
+	.get_port = pool_get_port,
+	.is_local = pool_is_local,
+	.attach = pool_attach,
+	.detach = pool_detach,
+	.close = pool_port_close,
+	.kernel = true,
+};
+
+
 stream_fd *stream_fd_new(struct socket_port_link *spl, call_t *call, struct local_intf *lif) {
 	stream_fd *sfd;
-	struct poller_item pi;
 
 	sfd = obj_alloc_full(stream_fd, NULL, kernel_shm_alloc0, stream_fd_free);
 	mutex_init(&sfd->lock);
@@ -4190,28 +4243,14 @@ stream_fd *stream_fd_new(struct socket_port_link *spl, call_t *call, struct loca
 	sfd->call = obj_get(call);
 	sfd->local_intf = lif;
 	sfd->spl = *spl;
+	if (!sfd->spl.ops)
+		sfd->spl.ops = &pool_port_ops;
 	t_queue_push_tail(&call->stream_fds, sfd); /* hand over ref */
 
 	dbg_int("stream_fd_new localport=%d", sfd->socket.local.port);
 
-	ZERO(pi);
-	pi.u.fd = sfd->socket.fd;
-	pi.obj = &sfd->obj;
-	pi.readable = stream_fd_readable;
-	pi.writeable = stream_fd_writeable;
-	pi.recv = stream_fd_recv;
-	pi.closed = stream_fd_closed;
-
-	if (sfd->socket.fd != -1) {
-		struct poller *p = call->poller;
-		if (!rtpe_poller_add_item(p, &pi))
-			ilog(LOG_ERR, "Failed to add stream_fd to poller");
-		else
-			sfd->poller = p;
-
-		RWLOCK_W(&local_media_socket_endpoints_lock);
-		t_hash_table_replace(local_media_socket_endpoints, &sfd->socket.local, obj_get(sfd));
-	}
+	if (sfd->socket.fd != -1)
+		sfd->spl.ops->attach(sfd);
 
 	return sfd;
 }
@@ -4231,14 +4270,7 @@ void stream_fd_release(stream_fd *sfd) {
 
 	dtls_connection_cleanup(&sfd->dtls);
 
-	{
-		RWLOCK_W(&local_media_socket_endpoints_lock);
-		stream_fd *ent = t_hash_table_lookup(local_media_socket_endpoints, &sfd->socket.local);
-		if (ent == sfd)
-			t_hash_table_remove(local_media_socket_endpoints,
-					&sfd->socket.local); // releases reference
-	}
-
+	sfd->spl.ops->detach(sfd);
 	release_port_poller(&sfd->spl, sfd->poller);
 }
 

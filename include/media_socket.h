@@ -99,6 +99,7 @@ struct socket_port_link {
 	socket_t			socket; // must be first
 	ports_q				links;
 	struct port_pool		*pp;
+	const struct port_ops		*ops;		// NULL = pool_port_ops
 	IQUEUE_LINK link;
 };
 
@@ -135,7 +136,29 @@ struct intf_config {
 struct intf_spec {
 	struct intf_address		local_address;
 	struct port_pool		port_pool;
+	const struct port_ops		*ops;
 };
+/**
+ * Where the local ports for media come from, and how received packets get to their streams.
+ * Usually each stream has a port of its own from the port pool. The first three are used through intf_spec, the others through socket_port_link.
+ */
+struct port_ops {
+	// consecutive ports for one media section
+	bool			(*get_ports)(socket_port_q *out, unsigned int num_ports, struct intf_spec *,
+						const str *label);
+	// one specific port
+	struct socket_port_link	(*get_port)(unsigned int port, struct intf_spec *, const str *label);
+	bool			(*is_local)(const struct intf_spec *, unsigned int port);
+
+	// start and stop receiving packets. call->master_lock is held in W
+	void			(*attach)(stream_fd *);
+	void			(*detach)(stream_fd *);
+	// after detach, when nothing uses the socket any more
+	void			(*close)(socket_t *, ports_q *, struct port_pool *);
+
+	bool			kernel; // packets can be forwarded by the kernel module
+};
+
 struct interface_sampled_rate_stats {
 	GHashTable *ht;
 	struct interface_stats_block intv;
@@ -409,6 +432,8 @@ bool get_specific_ports(socket_port_q *out, unsigned int num_ports, unsigned int
 __attribute__((nonnull(1, 3, 4)))
 bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, struct local_intf *,
 		const str *label);
+
+extern const struct port_ops pool_port_ops;
 
 stream_fd *stream_fd_new(struct socket_port_link *, call_t *call, struct local_intf *lif);
 stream_fd *stream_fd_lookup(const endpoint_t *);
