@@ -325,9 +325,15 @@ at the command line. See the __\-\-config-file__ option below for details.
     published, such as containers without access to the host's network. It can
     also be set per interface (see below), but not be switched off for one.
 
-    Received packets are assigned to calls by their source address and port,
-    which must be the ones that the peer advertises in its SDP (symmetric RTP),
-    with a different port for each stream. All others are dropped, so:
+    Peers that use ICE can be anywhere, also behind NAT. Their connectivity
+    checks are assigned to calls by the ICE username, and media is accepted from
+    the addresses that have passed such a check. An address belongs to the last
+    stream whose peer has answered a check from there.
+
+    Without ICE, received packets are assigned to calls by their source address
+    and port, which must be the ones that the peer advertises in its SDP
+    (symmetric RTP), with a different port for each stream. All others are
+    dropped, so:
 
     * Peers behind NAT need to advertise the SSRC of their media (__a=ssrc__),
       unless the signalled address is the public one and the NAT keeps the
@@ -341,16 +347,18 @@ at the command line. See the __\-\-config-file__ option below for details.
       shared port as peer, or a call that passes through the same instance
       twice, therefore doesn't work.
     * A caller can claim the endpoint of a call that hasn't been signalled yet.
-      Use this option only with peers whose SDP is trusted, such as an SBC.
+      Without ICE, use this option only with peers whose SDP is trusted, such as
+      an SBC.
 
-    A packet from an address that wasn't signalled is accepted if its SSRC is one
-    of those (up to eight per media section) that exactly one stream on this port
-    has advertised, and its address is then used for this stream. As on other
-    ports, the address can change until it's confirmed: with the default
-    __endpoint-learning__ mode this is three seconds after the last signalling
-    event, and with __media-handover__ it always can. With learning set to __off__
-    only the signalled address is used. Until it's confirmed, the SSRC is the only
-    protection against someone else's packets. Also note:
+    Without ICE, a packet from an address that wasn't signalled is accepted if
+    its SSRC is one of those (up to eight per media section) that exactly one
+    stream on this port has advertised, and its address is then used for this
+    stream. As on other ports, the address can change until it's confirmed:
+    with the default __endpoint-learning__ mode this is three seconds after the
+    last signalling event, and with __media-handover__ it always can. With
+    learning set to __off__ only the signalled address is used. Until it's
+    confirmed, the SSRC is the only protection against someone else's packets.
+    Also note:
 
     * Another call can use a learned address too, for example when the NAT reuses
       the port: with an SSRC of its own it gets the packets that have this SSRC
@@ -358,7 +366,7 @@ at the command line. See the __\-\-config-file__ option below for details.
       of them.
     * If a peer behind NAT signals a private address that another peer really
       has, then both should advertise their SSRC.
-    * DTLS packets have no SSRC, so DTLS-SRTP doesn't work from behind NAT.
+    * DTLS packets have no SSRC, so DTLS-SRTP from behind NAT requires ICE.
     * With BUNDLE only the SSRCs of the first media section are used.
 
     All calls share the receive buffers of a few sockets. For more than about
@@ -374,16 +382,16 @@ at the command line. See the __\-\-config-file__ option below for details.
     peer that changes its port during the call.
 
     Media sections with more than one pair of ports keep using the port range.
-    ICE makes no difference: addresses that it has checked are not used unless
-    they are the signalled ones. Packets received on a shared port are not
-    forwarded by the kernel module. Can't be combined with __io-uring__.
+    If ICE is only passed through between the peers, then the rules without ICE
+    apply. Packets received on a shared port are not forwarded by the kernel
+    module. Can't be combined with __io-uring__.
 
     [RFC 8872](https://www.rfc-editor.org/rfc/rfc8872.html), section 4.2.2,
     describes this use of one local port for many endpoints, with the addresses
-    and ports of both sides telling the flows apart. It expects ICE to verify the
-    address of the peer first. This is not done here, which is another reason to
-    use this option only with trusted peers. As section 4.2.1 suggests, the TOS
-    value is set for each packet, so calls can use different ones.
+    and ports of both sides telling the flows apart after ICE has verified the
+    address of the peer. Without ICE nothing verifies it, which is another reason
+    to do this only with trusted peers. As section 4.2.1 suggests, the TOS value is
+    set for each packet, so calls can use different ones.
 
 - __\-\-shared-port-pairs=__*INT*
 

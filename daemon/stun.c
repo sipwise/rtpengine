@@ -663,6 +663,40 @@ ignore:
 	return -1;
 }
 
+// the local part of the username, from a packet that satisfies is_stun(). not authenticated
+bool stun_request_ufrag(const str *b, str *ufrag) {
+	const struct header *req = (void *) b->s;
+	if (ntohs(req->msg_type) != STUN_BINDING_REQUEST)
+		return false;
+
+	for (size_t pos = sizeof(*req); pos + sizeof(struct tlv) <= b->len; ) {
+		const struct tlv *tlv = (void *) (b->s + pos);
+		size_t len = ntohs(tlv->len);
+		pos += sizeof(*tlv);
+		if (len > b->len - pos)
+			return false;
+		if (ntohs(tlv->type) == STUN_USERNAME) {
+			str remote;
+			*ufrag = STR_LEN(b->s + pos, len);
+			if (!str_chr_str(&remote, ufrag, ':'))
+				return false;
+			ufrag->len -= remote.len;
+			return true;
+		}
+		pos += (len + 3) & ~(size_t) 3;
+	}
+	return false;
+}
+
+// the first part of the transaction ID, see struct port_ops
+bool stun_response_transaction(const str *b, uint32_t *first) {
+	const struct header *req = (void *) b->s;
+	if (!(ntohs(req->msg_type) & 0x100)) // success or error
+		return false;
+	*first = req->transaction[0];
+	return true;
+}
+
 struct async_stun_req {
 	struct uring_req_sendmsg req; // must be first, followed by iov
 	struct iovec iov[10]; /* hdr, username x2, ice_controlled/ing, priority, uc, fp, mi, sw x2 */

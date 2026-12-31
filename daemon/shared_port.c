@@ -6,12 +6,14 @@
  * the media sections of a call are spread over that many pairs of ports. The packets are
  * told apart like this:
  *
- * - By their source address and port, which must be the ones that were signalled (symmetric
- *   RTP).
+ * - With ICE, STUN requests have the username that was signalled to the peer, and responses
+ *   have the transaction ID of the request. Once one of them has been authenticated, the
+ *   address that it came from belongs to the stream (RFC 8872, section 4.2.2).
  *
- * - Packets from elsewhere, such as from peers behind NAT, are accepted only if exactly one
- *   stream was signalled with their SSRC (a=ssrc) and its peer's address hasn't been confirmed
- *   yet. Their address then belongs to this stream.
+ * - Without ICE, by their source address and port, which must be the ones that were signalled
+ *   (symmetric RTP). Packets from elsewhere, such as from peers behind NAT, are accepted only
+ *   if exactly one stream was signalled with their SSRC (a=ssrc) and its peer's address hasn't
+ *   been confirmed yet. Their address then belongs to this stream.
  *
  * Anything else is dropped: a guess could put media into the wrong call.
  *
@@ -31,6 +33,8 @@
 
 #include "media_socket.h"
 #include "call.h"
+#include "ice.h"
+#include "stun.h"
 #include "rtplib.h"
 #include "rtcplib.h"
 #include "log_d.h"
@@ -41,16 +45,20 @@
 
 #define SHARED_PORT_BUF (4 * 1024 * 1024)
 
-// How many addresses can belong to one stream. Previous ones are kept for late packets
+// How many addresses can belong to one stream. Previous ones are kept for late packets, and an
+// ICE peer can use any of those that have been checked
 #define MAX_CLAIMS 4
+#define MAX_CLAIMS_ICE 16
 
 // The part of a stream_fd that belongs to its shared port. LOCK: shared_port->lock
 struct shared_stream {
+	uint32_t		id; // RO. first part of the STUN transaction IDs
 	GQueue			claims;
 
 	// as last signalled:
 	endpoint_t		remote;
 	struct sdp_ssrcs	ssrcs;
+	str			ufrag; // local one, only with ICE
 };
 
 // A stream that expects media from a remote endpoint
@@ -58,7 +66,7 @@ struct shared_claim {
 	struct shared_remote	*remote;
 	stream_fd		*sfd; // holds a reference
 	bool			weak; // another call may take over: endpoint has changed, call is
-				      // being deleted, or not signalled
+				      // being deleted, or neither signalled nor proven by ICE
 };
 
 struct shared_remote {
@@ -73,8 +81,10 @@ static void shared_remote_free(struct shared_remote *r) {
 
 TYPED_GHASHTABLE(shared_remotes_ht, endpoint_t, struct shared_remote, endpoint_hash, endpoint_eq,
 		NULL, shared_remote_free)
-// without references
+// these are without references
 TYPED_GHASHTABLE(shared_ssrcs_ht, void, GQueue, g_direct_hash, g_direct_equal, NULL, g_queue_free)
+TYPED_GHASHTABLE(shared_ufrags_ht, str, stream_fd, str_hash, str_equal, NULL, NULL)
+TYPED_GHASHTABLE(shared_ids_ht, void, stream_fd, g_direct_hash, g_direct_equal, NULL, NULL)
 
 struct shared_listener {
 	struct obj		obj; // must be first
@@ -92,6 +102,9 @@ struct shared_port {
 	rwlock_t		lock;
 	shared_remotes_ht	remotes;
 	shared_ssrcs_ht		ssrcs;
+	shared_ufrags_ht	ufrags;
+	shared_ids_ht		ids;
+	uint32_t		next_id;
 
 	atomic64		unknown; // packets from unknown sources
 	atomic64		unknown_log_us;
@@ -187,6 +200,10 @@ static stream_fd *shared_ssrc_owner(struct shared_port *sp, const str *s) {
 	return sfds && sfds->length == 1 ? sfds->head->data : NULL;
 }
 
+static bool shared_stream_has_ice(const stream_fd *sfd) {
+	return sfd->shared->ufrag.len;
+}
+
 // sp->lock must be held in W
 static void shared_claim_set(struct shared_port *sp, const endpoint_t *remote, stream_fd *sfd) {
 	__auto_type r = t_hash_table_lookup(sp->remotes, remote);
@@ -219,7 +236,7 @@ static void shared_claim_set(struct shared_port *sp, const endpoint_t *remote, s
 		c->sfd = obj_get(sfd);
 		GQueue *claims = &sfd->shared->claims;
 		g_queue_push_tail(claims, c);
-		while (claims->length > MAX_CLAIMS)
+		while (claims->length > (shared_stream_has_ice(sfd) ? MAX_CLAIMS_ICE : MAX_CLAIMS))
 			shared_claim_free(sp, claims->head->data);
 	}
 	if (c->weak) {
@@ -246,7 +263,8 @@ static struct shared_claim *shared_claim_find(struct shared_remote *r, const str
 	return NULL;
 }
 
-// The media of this stream comes from here, but that wasn't signalled. sp->lock must be held in W
+// The media of this stream comes from here, but that's neither signalled nor proven. sp->lock must
+// be held in W
 static void shared_claim_set_learned(struct shared_port *sp, const endpoint_t *remote, stream_fd *sfd) {
 	struct shared_stream *ss = sfd->shared;
 
@@ -278,6 +296,17 @@ static void shared_claim_learned(struct shared_port *sp, const endpoint_t *remot
 	shared_claim_set_learned(sp, remote, sfd);
 }
 
+// sp->lock must be held in W
+static void shared_ufrag_set(struct shared_port *sp, stream_fd *sfd, const str *ufrag) {
+	struct shared_stream *ss = sfd->shared;
+
+	if (ss->ufrag.len && t_hash_table_lookup(sp->ufrags, &ss->ufrag) == sfd)
+		t_hash_table_remove(sp->ufrags, &ss->ufrag);
+	ss->ufrag = *ufrag; // lives as long as the call
+	if (ss->ufrag.len)
+		t_hash_table_replace(sp->ufrags, &ss->ufrag, sfd);
+}
+
 static bool has_media(const struct packet_stream *ps) {
 	const struct call_media *media = ps->media;
 	const struct call_monologue *ml = media->monologue;
@@ -301,9 +330,9 @@ static bool endpoint_usable(const endpoint_t *ep) {
 }
 
 /**
- * Expect the media of each stream from the endpoint, and with the SSRCs, that were last
- * signalled for it. Only does something if one of these has changed, so that signalling without a
- * change doesn't affect what has been learned since.
+ * Expect the media of each stream from the endpoint, and with the SSRCs or ICE username, that
+ * were last signalled for it. Only does something if one of these has changed, so that signalling
+ * without a change doesn't affect what has been learned since.
  */
 void shared_port_update(call_t *call) {
 	static const struct shared_stream none;
@@ -328,24 +357,35 @@ void shared_port_update(call_t *call) {
 			// use those of its head, to which they belong
 			bool active = ps && ps->sfds.length && has_media(ps);
 			bool current = active && t_queue_find(&ps->sfds, sfd);
+			const struct ice_agent *ag = active ? ps->media->ice_agent : NULL;
 
 			if (active) {
-				// not ps->endpoint, which can be changed by late packets from the previous one
-				want.remote = ps->advertised_endpoint;
+				// not ps->endpoint, which can be changed by late packets from the previous
+				// one. But a call restored from Redis has no other trace of ICE
+				bool restored = !ag && MEDIA_ISSET(ps->media, ICE) && !MEDIA_ISSET(ps->media, PASSTHRU);
+				want.remote = restored ? ps->endpoint : ps->advertised_endpoint;
 				if (!endpoint_usable(&want.remote))
 					want.remote = ss->remote; // on hold
 			}
-			if (current)
+			if (current) {
 				want.ssrcs = ps->media->ssrcs;
+				if (ag)
+					want.ufrag = ag->ufrag[1];
+			}
 
 			RWLOCK_W(&sp->lock);
 
 			if (!pass) {
-				shared_claims_set_weak(sfd, active ? &want.remote : NULL);
-				if (!current) {
+				if (!current || str_cmp_str(&ss->ufrag, &want.ufrag))
+					shared_ufrag_set(sp, sfd, &none.ufrag);
+				if (!current)
 					shared_ssrcs_set(sp, sfd, &none.ssrcs);
+				if (!active || (ag && !current))
+					shared_claims_set_weak(sfd, NULL);
+				else if (!ag)
+					shared_claims_set_weak(sfd, &want.remote);
+				if (!current)
 					ss->remote = none.remote;
-				}
 				continue;
 			}
 
@@ -353,6 +393,16 @@ void shared_port_update(call_t *call) {
 				continue;
 
 			shared_ssrcs_set(sp, sfd, &want.ssrcs);
+
+			if (ag) {
+				// only addresses that ICE has checked count
+				if (!ss->ufrag.len) {
+					shared_claims_set_weak(sfd, NULL);
+					shared_ufrag_set(sp, sfd, &want.ufrag);
+				}
+				ss->remote = none.remote;
+				continue;
+			}
 
 			if (!want.remote.port || sfd->socket.family != want.remote.address.family)
 				continue;
@@ -374,6 +424,8 @@ static bool shared_port_learn(struct shared_port *sp, const endpoint_t *src, con
 	struct packet_stream *ps = sfd->stream;
 	if (!ps || !sfd->shared || ps->el_flags == EL_OFF)
 		return false;
+	if (shared_stream_has_ice(sfd))
+		return false; // has to prove its address
 	// same logic as for other ports: undecided until some time after the last signalling
 	// event, and only packets that could be decrypted count
 	if (sfd->confirmed && !PS_ISSET(ps, MEDIA_HANDOVER))
@@ -403,7 +455,7 @@ static void shared_port_confirmed(stream_fd *sfd, const endpoint_t *src) {
 	struct shared_port *sp = sfd->spl.shared;
 	struct packet_stream *ps = sfd->stream;
 	struct shared_stream *ss = sfd->shared;
-	if (!ss || !ps || !ss->ssrcs.num)
+	if (!ss || !ps || !ss->ssrcs.num || shared_stream_has_ice(sfd))
 		return;
 
 	RWLOCK_W(&sp->lock);
@@ -420,12 +472,66 @@ static void shared_port_confirmed(stream_fd *sfd, const endpoint_t *src) {
 		shared_claim_set(sp, src, sfd); // not learned after all
 }
 
+/**
+ * ICE has authenticated a packet from this address, which therefore belongs to the stream now. A
+ * request could have a forged source address, so it can't take the address from a call that has
+ * signalled or proven it. The response to our own request can: nobody else has seen its transaction
+ * ID. call->master_lock must be held
+ */
+static void shared_port_verified(stream_fd *sfd, const endpoint_t *src, bool response) {
+	struct shared_port *sp = sfd->spl.shared;
+	if (!sfd->shared)
+		return;
+
+	RWLOCK_W(&sp->lock);
+
+	__auto_type r = t_hash_table_lookup(sp->remotes, src);
+	struct shared_claim *owner = r ? shared_remote_owner(r) : NULL;
+	if (owner && !owner->weak) {
+		if (!response || owner->sfd == sfd)
+			return;
+		for (GList *l = r->claims.head, *next; l; l = next) {
+			next = l->next; // the order can change
+			shared_claim_set_weak(l->data);
+		}
+	}
+
+	shared_claim_set_learned(sp, src, sfd);
+	if (response)
+		shared_claim_find(t_hash_table_lookup(sp->remotes, src), sfd)->weak = false;
+}
+
+// so that the response finds back to the stream
+static void shared_port_transaction(stream_fd *sfd, uint32_t transaction[3]) {
+	if (sfd->shared)
+		transaction[0] = sfd->shared->id;
+}
+
+// The stream to which ICE has signalled this username, or that has sent the request. sp->lock must
+// be held
+static stream_fd *shared_stun_owner(struct shared_port *sp, const str *s) {
+	uint32_t id;
+	str ufrag;
+
+	if (stun_response_transaction(s, &id))
+		return t_hash_table_lookup(sp->ids, GUINT_TO_POINTER(id));
+	if (stun_request_ufrag(s, &ufrag))
+		return t_hash_table_lookup(sp->ufrags, &ufrag);
+	return NULL;
+}
+
 // returns a new reference, or NULL
 static stream_fd *shared_port_lookup(struct shared_port *sp, const endpoint_t *src, const str *s) {
 	g_autoptr(stream_fd) sfd = NULL, by_ssrc = NULL;
 
 	{
 		RWLOCK_R(&sp->lock);
+
+		if (is_stun(s)) {
+			stream_fd *owner = shared_stun_owner(sp, s);
+			if (owner)
+				return obj_get(owner);
+		}
 
 		__auto_type r = t_hash_table_lookup(sp->remotes, src);
 		struct shared_claim *c = r ? shared_remote_owner(r) : NULL;
@@ -570,7 +676,16 @@ static bool shared_ports_get(socket_port_q *out, unsigned int num_ports, unsigne
 // Incoming packets are read by the listeners. The duplicates must not be added to the poller: each
 // packet sent or received wakes up all pollers of a socket.
 static void shared_port_attach(stream_fd *sfd) {
-	sfd->shared = g_new0(struct shared_stream, 1);
+	struct shared_port *sp = sfd->spl.shared;
+	struct shared_stream *ss = g_new0(struct shared_stream, 1);
+
+	sfd->shared = ss;
+
+	RWLOCK_W(&sp->lock);
+	do {
+		ss->id = sp->next_id++;
+	} while (t_hash_table_lookup(sp->ids, GUINT_TO_POINTER(ss->id)));
+	t_hash_table_insert(sp->ids, GUINT_TO_POINTER(ss->id), sfd);
 }
 
 static void shared_port_detach(stream_fd *sfd) {
@@ -581,6 +696,8 @@ static void shared_port_detach(stream_fd *sfd) {
 	{
 		RWLOCK_W(&sp->lock);
 
+		t_hash_table_remove(sp->ids, GUINT_TO_POINTER(ss->id));
+		shared_ufrag_set(sp, sfd, &STR_NULL);
 		shared_ssrcs_set(sp, sfd, &(struct sdp_ssrcs) {0});
 		while ((c = g_queue_peek_head(&ss->claims)))
 			shared_claim_free(sp, c);
@@ -603,6 +720,8 @@ static const struct port_ops shared_port_ops = {
 	.detach = shared_port_detach,
 	.close = shared_port_close,
 	.confirmed = shared_port_confirmed,
+	.verified = shared_port_verified,
+	.transaction = shared_port_transaction,
 	.kernel = false, // it looks up its targets by local address only
 };
 
@@ -614,6 +733,9 @@ static struct shared_port *shared_port_new(struct intf_spec *spec, unsigned int 
 	rwlock_init(&sp->lock);
 	sp->remotes = shared_remotes_ht_new();
 	sp->ssrcs = shared_ssrcs_ht_new();
+	sp->ufrags = shared_ufrags_ht_new();
+	sp->ids = shared_ids_ht_new();
+	random_string((void *) &sp->next_id, sizeof(sp->next_id));
 	sp->listeners = g_new0(struct shared_listener *, rtpe_config.num_threads);
 
 	for (unsigned int i = 0; i < rtpe_config.num_threads; i++) {
@@ -706,6 +828,8 @@ void shared_ports_free(void) {
 		g_free(sp->listeners);
 		t_hash_table_destroy(sp->remotes);
 		t_hash_table_destroy(sp->ssrcs);
+		t_hash_table_destroy(sp->ufrags);
+		t_hash_table_destroy(sp->ids);
 		rwlock_destroy(&sp->lock);
 		g_free(sp);
 	}

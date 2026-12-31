@@ -169,6 +169,10 @@ struct port_ops {
 
 	// the address of the peer has been confirmed. Optional. call->master_lock is held
 	void			(*confirmed)(stream_fd *, const endpoint_t *);
+	// ICE has authenticated a request or response from this address. Optional, same lock
+	void			(*verified)(stream_fd *, const endpoint_t *, bool response);
+	// can change the ID of a new STUN transaction. Optional
+	void			(*transaction)(stream_fd *, uint32_t [3]);
 
 	bool			kernel; // packets can be forwarded by the kernel module
 };

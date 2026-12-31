@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use NGCP::Rtpengine::Test;
 use NGCP::Rtpclient::SRTP;
+use NGCP::Rtpclient::ICE;
 use NGCP::Rtpengine::AutoTest;
 use Test::More;
 
@@ -455,6 +456,185 @@ is($rb->{'rolled-back'}, 1, 'rolled back');
 wrong_source($n10, 0x30a, $m10);
 media_ok($n10, 7000, $m10, 0x20a);
 unlike(rtpe_log(), qr/Drop due to strict-source/, 'no drops by strict-source');
+
+
+# ICE: found by username, then by the addresses that have been checked
+
+sub sdp_ice {
+	my ($ip, $port, $ufrag, $ssrc) = @_;
+	my $pwd = 'x' x 14 . $ufrag;
+	return "v=0\no=- 1545997027 1 IN IP4 $ip\ns=tester\nc=IN IP4 $ip\nt=0 0\nm=audio $port RTP/AVP 0\n"
+		. "a=rtcp-mux\na=ice-ufrag:$ufrag\na=ice-pwd:$pwd\n"
+		. "a=candidate:abc$ufrag 1 UDP 2130706431 $ip $port typ host\n"
+		. ($ssrc ? "a=ssrc:$ssrc cname:x\n" : '');
+}
+# call from an ICE client to a plain one. returns the credentials of the daemon
+sub ice_call {
+	my ($name, $a, $b, %flags) = @_;
+	my $o = rtpe_req('offer', $name, { 'from-tag' => ft(), sdp => sdp_ice(@$a), ICE => 'remove',
+			'rtcp-mux' => ['demux'], %flags });
+	my ($port) = $o->{sdp} =~ /m=audio (\d+)/;
+	is($port, 7000, "$name: shared port towards the plain client");
+	unlike($o->{sdp}, qr/a=candidate|a=ice-/, "$name: without ICE");
+	my $r = rtpe_req('answer', $name, { 'from-tag' => ft(), 'to-tag' => tt(), sdp => (sdp_split(sdps(@$b)))[0], %flags });
+	like($r->{sdp}, qr/a=candidate:\w+ 1 UDP \d+ 203\.0\.113\.1 7000 typ host/, "$name: shared port as candidate");
+	my ($ufrag) = $r->{sdp} =~ /a=ice-ufrag:(\S+)/;
+	my ($pwd) = $r->{sdp} =~ /a=ice-pwd:(\S+)/;
+	return ($ufrag, $pwd);
+}
+my $stun_req = qr/^\x00\x01..\x21\x12\xa4\x42(.{12})/s;
+# request from the client
+sub stun_request {
+	my ($sock, $my_ufrag, $ufrag, $pwd, $prio, $controlled) = @_;
+	my ($packet, $tid) = NGCP::Rtpclient::ICE::stun_req(!$controlled, $prio // 65534, 1, $my_ufrag, $ufrag, $pwd, !$controlled);
+	snd($sock, 7000, $packet);
+	return $tid;
+}
+# the next packets are these, in any order: response to our request, and check of the daemon
+sub stun_answers {
+	my ($sock, $req_tid, $my_ufrag, $respond) = @_;
+	my ($got, $check);
+	for (1 .. 10) {
+		last if $got && $check;
+		my $p = '';
+		local $SIG{ALRM} = sub { };
+		alarm(2);
+		$sock->recv($p, 2048);
+		alarm(0);
+		last unless length($p);
+		my ($type, $tid) = unpack('n x6 a12', $p);
+		$got = 1 if $type == 0x101 && $tid eq $req_tid;
+		$check = $tid if $type == 1;
+	}
+	ok($got, "$my_ufrag: response to its request");
+	ok($check, "$my_ufrag: got a check");
+	snd($sock, 7000, NGCP::Rtpclient::ICE::stun_succ(7000, $check, 'x' x 14 . $my_ufrag)) if $respond && $check;
+}
+sub drain {
+	for my $s (@_) {
+		my $p;
+		$s->blocking(0);
+		1 while defined($s->recv($p, 2048));
+		$s->blocking(1);
+	}
+}
+
+# two clients with the same private address, behind different NATs, and a plain one that really has it
+my ($i1, $j1, $i2, $j2, $i1x, $pr, $jr) = new_call([qw(198.51.100.110 40000)], [qw(198.51.100.112 3000)],
+	[qw(198.51.100.111 40000)], [qw(198.51.100.112 3002)], [qw(198.51.100.110 40002)],
+	[qw(192.168.2.2 2000)], [qw(198.51.100.112 3004)]);
+my @i1 = ([qw(192.168.2.2 2000 iceaa), 0x401], [qw(198.51.100.112 3000)]);
+my ($u1, $p1) = ice_call('ICE 1', @i1);
+my @c1 = ('call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt());
+new_call_nc();
+my ($u2, $p2) = ice_call('ICE 2', [qw(192.168.2.2 2000 icebb)], [qw(198.51.100.112 3002)]);
+isnt($u1, $u2, 'different usernames');
+new_call_nc();
+setup_call('plain client', qw(192.168.2.2 2000 198.51.100.112 3004));
+drain($pr);
+my @ice = ($j1, $j2, $jr);
+
+# nothing is accepted before a check, not even with a known SSRC
+media_dropped($i1, 7000, @ice);
+wrong_source($i1, 0x401, @ice);
+# nor after one with a wrong password, or for an unknown user
+stun_request($i1, 'iceaa', $u1, 'y' x 26);
+rcv($i1, 7000, qr/^\x01\x11/s);
+media_dropped($i1, 7000, @ice);
+stun_request($i1, 'iceaa', 'unknown1', $p1);
+rcv_no($i1);
+# or something invalid
+for my $attr ("\x00\x06\x00", "\x00\x06\x00\x08", "\x00\x06\x00\x08$u1", "\x00\x06\xff\xff$u1:iceaa", "\x00\x07\xff\xfe",
+		"\x00\x06\x00\x00", "\x00\x06\x00\x01:\0\0\0") {
+	snd($i1, 7000, pack('nnNa12', 1, length($attr), 0x2112A442, 'x' x 12) . $attr);
+	snd($i1, 7000, pack('nnNa12', 0x101, length($attr), 0x2112A442, 'x' x 12) . $attr);
+}
+rcv_no($i1);
+
+for my $c ([$i1, 'iceaa', $u1, $p1], [$i2, 'icebb', $u2, $p2]) {
+	my $tid = stun_request(@$c);
+	stun_answers($c->[0], $tid, $c->[1], 1);
+}
+sleep(1);
+drain($i1, $i2, $pr);
+for (1 .. 2) {
+	media_ok($i1, 7000, $j1, 0x401, $j2, $jr);
+	media_ok($i2, 7000, $j2, 0x402, $j1, $jr);
+	media_ok($j1, 7000, $i1, 0x411, $i2);
+	media_ok($j2, 7000, $i2, 0x412, $i1);
+	media_ok($pr, 7000, $jr, 0x403, $j1, $j2);
+}
+
+# the client moves to another address
+media_dropped($i1x, 7000, @ice);
+my $tid = stun_request($i1x, 'iceaa', $u1, $p1, 65533);
+stun_answers($i1x, $tid, 'iceaa', 1);
+media_ok($i1x, 7000, $j1, 0x401, $j2, $jr);
+# the previous one still works, as long as nobody else wants it
+media_ok($i1, 7000, $j1, 0x401, $j2, $jr);
+
+# the NAT gives it to another client
+my ($j3) = new_call_nc([qw(198.51.100.112 3006)]);
+my ($u3, $p3) = ice_call('ICE 3', [qw(192.168.2.3 2000 icecc)], [qw(198.51.100.112 3006)]);
+my @c3 = ('call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt());
+drain($i1);
+$tid = stun_request($i1, 'icecc', $u3, $p3);
+# a request alone could have a forged source address
+rcv($i1, 7000, qr/^\x01\x01/s);
+media_ok($i1, 7000, $j1, 0x401, $j3);
+$tid = stun_request($i1, 'icecc', $u3, $p3);
+stun_answers($i1, $tid, 'icecc', 1);
+sleep(1);
+drain($i1);
+media_ok($i1, 7000, $j3, 0x404, $j1);
+media_ok($i1x, 7000, $j1, 0x401, $j3);
+
+# ICE restart: the new username is needed for new addresses, and the old one is gone
+my ($i1y) = new_call_nc([qw(198.51.100.110 40004)]);
+my $r = rtpe_req('offer', 'ICE restart', { @c1, sdp => sdp_ice(qw(192.168.2.2 2000 icedd)), ICE => 'remove', 'rtcp-mux' => ['demux'] });
+$r = rtpe_req('answer', 'ICE restart', { @c1, sdp => (sdp_split(sdps(qw(198.51.100.112 3000))))[0], ICE => 'remove', 'rtcp-mux' => ['demux'] });
+my ($u1r) = $r->{sdp} =~ /a=ice-ufrag:(\S+)/;
+my ($p1r) = $r->{sdp} =~ /a=ice-pwd:(\S+)/;
+isnt($u1r, $u1, 'another username');
+stun_request($i1y, 'icedd', $u1, $p1);
+rcv_no($i1y);
+$tid = stun_request($i1y, 'icedd', $u1r, $p1r);
+stun_answers($i1y, $tid, 'icedd', 1);
+media_ok($i1y, 7000, $j1, 0x401, $j3);
+
+# nothing after the call
+rtpe_req('delete', 'delete', { @c1, 'delete-delay' => 0 });
+stun_request($i1y, 'icedd', $u1r, $p1r);
+drain($i1y);
+media_dropped($i1y, 7000, @ice, $j3);
+
+# ICE is no longer used: back to the signalled address
+my ($k3) = new_call_nc([qw(198.51.100.113 2000)]);
+for my $c ([offer => 'from', [qw(198.51.100.113 2000)]], [answer => 'to', [qw(198.51.100.112 3006)]]) {
+	rtpe_req($c->[0], 'without ICE', { @c3, sdp => (sdp_split(sdps(@{$c->[2]})))[0], ICE => 'remove' });
+}
+media_ok($k3, 7000, $j3, 0x404);
+
+# the daemon starts, and the client only responds
+my ($i4, $j4) = new_call_nc([qw(198.51.100.114 2000)], [qw(198.51.100.112 3008)]);
+ice_call('ICE 4', [qw(198.51.100.114 2000 iceff)], [qw(198.51.100.112 3008)]);
+my ($check) = rcv($i4, 7000, $stun_req);
+snd($i4, 7000, NGCP::Rtpclient::ICE::stun_succ(7000, $check, 'x' x 14 . 'iceff'));
+media_ok($i4, 7000, $j4, 0x405);
+
+# offered to a client that checks before it answers
+my ($i5, $j5) = new_call_nc([qw(198.51.100.115 2000)], [qw(198.51.100.112 3010)]);
+$r = rtpe_req('offer', 'ICE 5', { 'from-tag' => ft(), ICE => 'force', 'rtcp-mux' => ['require'],
+	sdp => (sdp_split(sdps(qw(198.51.100.112 3010))))[0] });
+my ($u5) = $r->{sdp} =~ /a=ice-ufrag:(\S+)/;
+my ($p5) = $r->{sdp} =~ /a=ice-pwd:(\S+)/;
+$tid = stun_request($i5, 'icegg', $u5, $p5, undef, 1);
+rcv($i5, 7000, qr/^\x01\x01/s);
+rtpe_req('answer', 'ICE 5', { 'from-tag' => ft(), 'to-tag' => tt(), sdp => sdp_ice(qw(198.51.100.115 2000 icegg)) });
+drain($i5);
+$tid = stun_request($i5, 'icegg', $u5, $p5, undef, 1);
+stun_answers($i5, $tid, 'icegg', 1);
+media_ok($i5, 7000, $j5, 0x406);
 
 
 done_testing();

@@ -255,6 +255,8 @@ static void __new_stun_transaction(struct ice_candidate_pair *pair) {
 
 	t_hash_table_remove(ag->transaction_hash, pair->stun_transaction);
 	random_string((void *) pair->stun_transaction, sizeof(pair->stun_transaction));
+	if (pair->sfd->spl.ops->transaction)
+		pair->sfd->spl.ops->transaction(pair->sfd, pair->stun_transaction);
 	t_hash_table_insert(ag->transaction_hash, pair->stun_transaction, pair);
 }
 
@@ -1367,6 +1369,8 @@ int ice_request(stream_fd *sfd, const endpoint_t *src,
 	}
 
 	PAIR_SET(pair, AUTHENTICATED);
+	if (sfd->spl.ops->verified)
+		sfd->spl.ops->verified(sfd, src, false);
 
 	if (!AGENT_ISSET(ag, LITE_SELF)) {
 		/* determine role conflict */
@@ -1501,6 +1505,8 @@ int ice_response(stream_fd *sfd, const endpoint_t *src,
 	}
 
 	PAIR_SET(pair, AUTHENTICATED);
+	if (sfd->spl.ops->verified)
+		sfd->spl.ops->verified(sfd, src, true);
 
 	/* we don't discover peer reflexive here (RFC 5245 7.1.3.2.1) as we don't expect to be behind NAT */
 	/* we also skip parts of 7.1.3.2.2 as we don't do server reflexive */

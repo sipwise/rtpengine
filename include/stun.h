@@ -48,6 +48,10 @@ INLINE int is_stun(const str *s) {
 
 int stun(const str *, stream_fd *, const endpoint_t *);
 
+// to find the stream that a packet belongs to. Return false if it's something else
+bool stun_request_ufrag(const str *, str *ufrag);
+bool stun_response_transaction(const str *, uint32_t *first);
+
 int stun_binding_request(const endpoint_t *dst, uint32_t transaction[3], str *pwd,
 		str ufrags[2], int controlling, uint64_t tiebreaker, uint32_t priority,
 		socket_t *, int);
