@@ -138,6 +138,7 @@ include ../lib/common.Makefile
 	daemon-tests-dtx-clock \
 	daemon-tests-video \
 	daemon-tests-inject \
+	daemon-tests-shared-port \
 	daemon-tests-dtx-dtmf \
 	daemon-tests-ice-force-answer \
 	daemon-tests-redis-master-only \
@@ -152,7 +153,7 @@ include ../lib/common.Makefile
 	daemon-tests-dtx-dtmf-pt \
 	#
 
-TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
+TESTS := test-bitstr test-str test-socket aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS += test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
 TESTS += test-sequencer
@@ -249,6 +250,7 @@ daemon-tests: \
 	daemon-tests-dtmf-fanout \
 	daemon-tests-video \
 	daemon-tests-inject \
+	daemon-tests-shared-port \
 	daemon-tests-redis-master-only \
 	daemon-tests-redis-sentinel \
 	daemon-tests-redis-sentinel-start \
@@ -465,6 +467,9 @@ daemon-tests-video:	daemon-test-deps
 daemon-tests-inject:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-inject.pl
 
+daemon-tests-shared-port:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-shared-port.pl
+
 daemon-tests-codec-prefs:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-codec-prefs.pl
 
@@ -504,6 +509,8 @@ daemon-tests-dtx-dtmf-pt:	daemon-test-deps
 test-bitstr:	test-bitstr.o
 
 test-str:	test-str.o
+
+test-socket:	test-socket.o $(COMMONOBJS) ../lib/arena.o ../lib/socket.o log.o
 
 test-mix-buffer:	test-mix-buffer.o \
 	$(COMMONOBJS) \
@@ -607,6 +614,7 @@ test-stats:	test-stats.o \
 	../daemon/load.o \
 	../daemon/media_player.o \
 	../daemon/media_socket.o \
+	../daemon/shared_port.o \
 	../daemon/memory_arena.o \
 	../daemon/mqtt.o \
 	../daemon/ng_client.o \
@@ -672,6 +680,7 @@ test-transcode:	test-transcode.o \
 	../daemon/load.o \
 	../daemon/media_player.o \
 	../daemon/media_socket.o \
+	../daemon/shared_port.o \
 	../daemon/memory_arena.o \
 	../daemon/mqtt.o \
 	../daemon/ng_client.o \

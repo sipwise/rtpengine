@@ -12,6 +12,7 @@ tests-preload.so
 test-dtmf-detect
 test-bitstr
 test-str
+test-socket
 test-const_str_hash.strhash
 test-payload-tracker
 test-transcode

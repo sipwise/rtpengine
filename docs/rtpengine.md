@@ -317,6 +317,90 @@ at the command line. See the __\-\-config-file__ option below for details.
     based syntax is in use, then different port ranges can be configure for
     different interfaces (see below).
 
+- __\-\-shared-port=__*INT*
+
+    If set, the media of all calls uses this one local port, and the next one
+    for RTCP, instead of two ports per stream from the port range. It must be
+    an even number. This is meant for environments in which every port must be
+    published, such as containers without access to the host's network. It can
+    also be set per interface (see below), but not be switched off for one.
+
+    Peers that use ICE can be anywhere, also behind NAT. Their connectivity
+    checks are assigned to calls by the ICE username, and media is accepted from
+    the addresses that have passed such a check. An address belongs to the last
+    stream whose peer has answered a check from there.
+
+    Without ICE, received packets are assigned to calls by their source address
+    and port, which must be the ones that the peer advertises in its SDP
+    (symmetric RTP), with a different port for each stream. All others are
+    dropped, so:
+
+    * Peers behind NAT need to advertise the SSRC of their media (__a=ssrc__),
+      unless the signalled address is the public one and the NAT keeps the
+      port. See below.
+    * Media that arrives before the SDP of its sender is dropped.
+    * If two calls signal the same remote endpoint, then the first one gets the
+      media until it ends or changes its endpoint, unless both have advertised
+      SSRCs that tell them apart. Calls should therefore always
+      be deleted: one that isn't takes the media of the next call from the same
+      endpoint, which also keeps it from timing out. A second instance with a
+      shared port as peer, or a call that passes through the same instance
+      twice, therefore doesn't work.
+    * A caller can claim the endpoint of a call that hasn't been signalled yet.
+      Without ICE, use this option only with peers whose SDP is trusted, such as
+      an SBC.
+
+    Without ICE, a packet from an address that wasn't signalled is accepted if
+    its SSRC is one of those (up to eight per media section) that exactly one
+    stream on this port has advertised, and its address is then used for this
+    stream. As on other ports, the address can change until it's confirmed:
+    with the default __endpoint-learning__ mode this is three seconds after the
+    last signalling event, and with __media-handover__ it always can. With
+    learning set to __off__ only the signalled address is used. Until it's
+    confirmed, the SSRC is the only protection against someone else's packets.
+    Also note:
+
+    * Another call can use a learned address too, for example when the NAT reuses
+      the port: with an SSRC of its own it gets the packets that have this SSRC
+      or an unknown one, and if it signals the address without an SSRC, then all
+      of them.
+    * If a peer behind NAT signals a private address that another peer really
+      has, then both should advertise their SSRC.
+    * DTLS packets have no SSRC, so DTLS-SRTP from behind NAT requires ICE.
+    * With BUNDLE only the SSRCs of the first media section are used.
+
+    All calls share the receive buffers of a few sockets. For more than about
+    1000 calls either give the daemon the *CAP_NET_ADMIN* capability, or raise
+    the sysctl *net.core.rmem_max* to 4 MB.
+
+    If there is NAT with connection tracking in front of the daemon (as with
+    Docker or Kubernetes), use the __NAT-wait__ flag for two-way calls. Otherwise
+    a packet sent to a peer at the same moment as its first one arrives can make
+    the NAT change the peer's source port, even to one that another call uses at
+    the same address. Its media is then lost, or received as that of the other
+    call. The flag doesn't cover media that the daemon generates itself, nor a
+    peer that changes its port during the call.
+
+    Media sections with more than one pair of ports keep using the port range.
+    If ICE is only passed through between the peers, then the rules without ICE
+    apply. Packets received on a shared port are not forwarded by the kernel
+    module. Can't be combined with __io-uring__.
+
+    [RFC 8872](https://www.rfc-editor.org/rfc/rfc8872.html), section 4.2.2,
+    describes this use of one local port for many endpoints, with the addresses
+    and ports of both sides telling the flows apart after ICE has verified the
+    address of the peer. Without ICE nothing verifies it, which is another reason
+    to do this only with trusted peers. As section 4.2.1 suggests, the TOS value is
+    set for each packet, so calls can use different ones.
+
+- __\-\-shared-port-pairs=__*INT*
+
+    The number of pairs of ports to use with __shared-port__, starting with the
+    given one. Defaults to 1. With a larger number, the first media section of
+    each call uses the first pair, the second one the next pair, and so on,
+    starting over when there are more of them. This keeps the local ports of a
+    call's streams different, for example in recordings.
+
 - __-L__, __\-\-log-level=__*INT*
 
     Takes an integer as argument and controls the highest log level which will be
@@ -2044,7 +2128,8 @@ default name extracted from the name of the config section.
 
 Non-alias interfaces support the additional option __advertised__ to set the
 advertised address, as well as __port-min__ and __port-max__ to set a port
-range different from the global setting, and __exclude-ports__ taking a list of
+range different from the global setting, __shared-port__ to use a single port
+for all calls (see above), and __exclude-ports__ taking a list of
 semicolon-separated port numbers to exclude individual ports from the port
 range. Multiple interfaces sharing the same IP address are allowed to use
 different, possibly overlapping, port ranges. Round-robin interface usage is

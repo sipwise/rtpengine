@@ -382,6 +382,7 @@ struct stream_params {
 	str			sdp_information;
 	extmap_q		extmap;
 	str			label;
+	struct sdp_ssrcs	ssrcs;
 };
 
 struct endpoint_map {
@@ -548,6 +549,8 @@ struct call_media {
 	endpoints_in_media_q	endpoint_maps;
 	struct ssrc_hash	ssrc_hash_in;
 	struct ssrc_hash	ssrc_hash_out;
+
+	struct sdp_ssrcs	ssrcs;					/* as received */
 
 	/* fixed SSRC to use for RTP sent towards this media, 0 if unset */
 	uint32_t		fixed_egress_ssrc;
@@ -1059,6 +1062,8 @@ TYPED_GHASHTABLE(subscription_store_ht, struct call_media, struct media_subscrip
 		media_direct_hash, media_direct_eq, NULL, media_subscription_free)
 
 
+__attribute__((nonnull(1)))
+void call_unlock_signalled(call_t *c);
 __attribute__((nonnull(1)))
 void call_unlock_release(call_t *c);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(call_t, call_unlock_release)

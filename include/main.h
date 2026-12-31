@@ -50,6 +50,8 @@ enum endpoint_learning {
 	X(homer_ng_capt_proto) \
 	X(port_min) \
 	X(port_max) \
+	X(shared_port) \
+	X(shared_port_pairs) \
 	X(redis_db) \
 	X(redis_write_db) \
 	X(redis_subscribe_db) \

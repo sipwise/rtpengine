@@ -36,6 +36,7 @@
 #include "mqtt.h"
 #include "janus.h"
 #include "audio_player.h"
+#include "shared_port.h"
 #include "bufferpool.h"
 
 #include "nft_rtpengine.h"
@@ -1331,6 +1332,9 @@ static bool __init_streams(struct call_media *A, const struct stream_params *sp,
 	unsigned int port_off = 0;
 
 	dbg_int("Stream set flags media %u", A->index);
+
+	if (sp)
+		A->ssrcs = sp->ssrcs;
 
 	IQUEUE_FOREACH(&A->streams, a) {
 		/* RTP */
@@ -3934,7 +3938,7 @@ static bool media_open_ports(struct call_media *media) {
 			if (!get_specific_ports(&q, em->num_ports, em->wanted_port, em_il->local_intf, label))
 				return false;
 		}
-		else if (!get_consecutive_ports(&q, em->num_ports, em_il->local_intf, label))
+		else if (!get_consecutive_ports(&q, em->num_ports, media->index, em_il->local_intf, label))
 			return false;
 
 		struct socket_port_link *spl;
@@ -6744,7 +6748,7 @@ static int call_do_delete_full(call_t *c, int64_t delete_delay) {
 	if (delete_delay > 0) {
 		ilog(LOG_INFO, "Scheduling deletion of entire call in %" PRId64 " seconds", delete_delay / 1000000L);
 		c->deleted_us = rtpe_now + delete_delay;
-		rwlock_unlock_w(&c->master_lock);
+		call_unlock_signalled(c);
 
 		redis_update_onekey(c, rtpe_redis_write);
 	}
@@ -6807,7 +6811,7 @@ static int call_delete_monologue(call_t *c, const str *callid, struct call_monol
 	if (ctx && stats)
 		ng_call_stats(ctx, c, fromtag, totag, NULL);
 
-	rwlock_unlock_w(&c->master_lock);
+	call_unlock_signalled(c);
 
 	redis_update_onekey(c, rtpe_redis_write);
 	obj_release(c);
@@ -6831,7 +6835,7 @@ static int call_delete_by_id(call_t *c, const str *callid, ng_command_ctx_t *ctx
 	if (!call_monologues_associations_left(c))
 		return call_do_delete_full(c, delete_delay);
 
-	rwlock_unlock_w(&c->master_lock);
+	call_unlock_signalled(c);
 
 	redis_update_onekey(c, rtpe_redis_write);
 	obj_release(c);
@@ -7140,8 +7144,15 @@ bool monologue_call_create_answer(struct call_monologue *ml, sdp_ng_flags *flags
 }
 
 
-void call_unlock_release(call_t *c) {
+// call must be locked in W. To be used instead of a plain unlock after anything that can change
+// streams, their endpoints or ICE credentials, or schedules a deletion
+void call_unlock_signalled(call_t *c) {
+	shared_port_update(c);
 	rwlock_unlock_w(&c->master_lock);
+}
+
+void call_unlock_release(call_t *c) {
+	call_unlock_signalled(c);
 	obj_put(c);
 }
 
