@@ -1946,6 +1946,31 @@ static void sdp_attr_append_other(sdp_attr_q *dst, struct sdp_attributes *src) {
 	sdp_attr_append(dst, attr_list_get_by_id(src, ATTR_OTHER));
 }
 
+// a=ssrc is also passed on to the other side, so it remains one of the other attributes
+static void sdp_get_ssrcs(struct sdp_ssrcs *out, struct sdp_attributes *src) {
+	__auto_type attrs = attr_list_get_by_id(src, ATTR_OTHER);
+
+	for (__auto_type l = attrs ? attrs->head : NULL; l; l = l->next) {
+		str val = l->data->strs.value, id;
+		if (str_cmp(&l->data->strs.name, "ssrc") || !val.len)
+			continue;
+		str_token_sep(&id, &val, ' ');
+
+		unsigned long long ssrc = str_to_ull(&id, ULLONG_MAX);
+		if (ssrc > UINT32_MAX)
+			continue;
+
+		// usually there are several lines for each
+		unsigned int i;
+		for (i = 0; i < out->num; i++) {
+			if (out->ssrc[i] == ssrc)
+				break;
+		}
+		if (i == out->num && i < G_N_ELEMENTS(out->ssrc))
+			out->ssrc[out->num++] = ssrc;
+	}
+}
+
 static void sdp_bundle_group(sdp_ng_flags *flags, struct attribute_group *group) {
 	if (!group->bundle.head) {
 		ilog(LOG_WARN, "Empty BUNDLE group in SDP, ignoring");
@@ -2105,6 +2130,7 @@ bool sdp_streams(const sdp_sessions_q *sessions, sdp_streams_q *streams, sdp_ng_
 
 			sdp_attr_append_other(&sp->generic_attributes, &media->attributes);
 			sdp_attr_append(&sp->all_attributes, &media->attributes.list);
+			sdp_get_ssrcs(&sp->ssrcs, &media->attributes);
 
 			/* a=sendrecv/sendonly/recvonly/inactive */
 			SP_SET(sp, SEND);

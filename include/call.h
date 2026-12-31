@@ -382,6 +382,7 @@ struct stream_params {
 	str			sdp_information;
 	extmap_q		extmap;
 	str			label;
+	struct sdp_ssrcs	ssrcs;
 };
 
 struct endpoint_map {
@@ -548,6 +549,8 @@ struct call_media {
 	endpoints_in_media_q	endpoint_maps;
 	struct ssrc_hash	ssrc_hash_in;
 	struct ssrc_hash	ssrc_hash_out;
+
+	struct sdp_ssrcs	ssrcs;					/* as received */
 
 	/* fixed SSRC to use for RTP sent towards this media, 0 if unset */
 	uint32_t		fixed_egress_ssrc;

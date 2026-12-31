@@ -2163,6 +2163,13 @@ static int redis_decode_media_fields(struct call_media *med, const struct redis_
 	if (!redis_hash_get_str(&s, rh, "label"))
 		memory_arena_str_cpy_free(&med->label, &s);
 
+	ZERO(med->ssrcs);
+	if (!redis_hash_get_str(&s, rh, "ssrcs")) {
+		str id;
+		while (med->ssrcs.num < G_N_ELEMENTS(med->ssrcs.ssrc) && str_token_sep(&id, &s, ' '))
+			med->ssrcs.ssrc[med->ssrcs.num++] = str_to_ull(&id, 0);
+	}
+
 	if (redis_hash_get_int(&med->ptime, rh, "ptime"))
 		return -1;
 	if (redis_hash_get_int(&med->maxptime, rh, "maxptime"))
@@ -3289,6 +3296,12 @@ static parser_arg redis_encode_media_basic(struct call_media *media, const ng_pa
 		JSON_SET_SIMPLE_STR("media_id", &media->media_id);
 	if (media->label.s)
 		JSON_SET_SIMPLE_STR("label", &media->label);
+	if (media->ssrcs.num) {
+		g_autoptr(GString) ssrcs = g_string_new(NULL);
+		for (unsigned int i = 0; i < media->ssrcs.num; i++)
+			g_string_append_printf(ssrcs, "%s%" PRIu32, i ? " " : "", media->ssrcs.ssrc[i]);
+		JSON_SET_SIMPLE_CSTR("ssrcs", ssrcs->str);
+	}
 	JSON_SET_SIMPLE_CSTR("protocol", media->protocol ? media->protocol->name : "");
 	JSON_SET_SIMPLE_CSTR("desired_family", media->desired_family ? media->desired_family->rfc_name : "");
 	if (media->logical_intf)

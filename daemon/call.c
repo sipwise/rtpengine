@@ -1332,6 +1332,9 @@ static bool __init_streams(struct call_media *A, const struct stream_params *sp,
 
 	dbg_int("Stream set flags media %u", A->index);
 
+	if (sp)
+		A->ssrcs = sp->ssrcs;
+
 	IQUEUE_FOREACH(&A->streams, a) {
 		/* RTP */
 		PS_SET(a, RTP); /* XXX technically not correct, could be udptl too */

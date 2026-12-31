@@ -95,6 +95,12 @@ struct logical_intf {
 typedef void port_t;
 TYPED_GQUEUE(ports, port_t)
 
+// SSRCs that a peer has advertised with a=ssrc
+struct sdp_ssrcs {
+	unsigned int			num;
+	uint32_t			ssrc[8];	// any others are ignored
+};
+
 struct socket_port_link {
 	socket_t			socket; // must be first
 	ports_q				links;
