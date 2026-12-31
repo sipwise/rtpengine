@@ -22,12 +22,20 @@ typedef void (ilog_prefix_func)(char *prefix, size_t prefix_len);
 
 static ilog_prefix_func ilog_prefix_default;
 static ilog_prefix_func ilog_prefix_parsable;
+static ilog_prefix_func ilog_prefix_json;
 
 static ilog_prefix_func *ilog_prefix = ilog_prefix_default;
 
 static ilog_prefix_func * const ilog_prefix_funcs[__LF_LAST] = {
 	[LF_DEFAULT] = ilog_prefix_default,
 	[LF_PARSABLE] = ilog_prefix_parsable,
+	[LF_JSON] = ilog_prefix_json,
+};
+
+static log_line_t * const log_line_funcs[__LF_LAST] = {
+	[LF_DEFAULT] = log_line_text,
+	[LF_PARSABLE] = log_line_text,
+	[LF_JSON] = log_line_json,
 };
 
 
@@ -142,6 +150,58 @@ static void ilog_prefix_parsable(char *prefix, size_t prefix_len) {
 	}
 }
 
+static void json_str_field(GString *s, const char *key, const char *val, size_t len) {
+	g_string_append_printf(s, "\"%s\":\"", key);
+	log_escape_json(s, val, len);
+	g_string_append(s, "\",");
+}
+
+static void ilog_prefix_json(char *prefix, size_t prefix_len) {
+	g_autoptr(GString) s = g_string_new("");
+	struct log_info *li = &log_info[log_info_idx];
+
+	switch (li->e) {
+		case LOG_INFO_NONE:
+			break;
+		case LOG_INFO_CALL:
+			json_str_field(s, "ID", li->call->callid.s, li->call->callid.len);
+			break;
+		case LOG_INFO_STREAM_FD:
+			if (li->stream_fd->call) {
+				json_str_field(s, "ID", li->stream_fd->call->callid.s, li->stream_fd->call->callid.len);
+				if (li->stream_fd->stream) {
+					json_str_field(s, "tag", li->stream_fd->stream->media->monologue->tag.s,
+							li->stream_fd->stream->media->monologue->tag.len);
+					g_string_append_printf(s, "\"index\":%u,", li->stream_fd->stream->media->index);
+				}
+			}
+			g_string_append_printf(s, "\"port\":%u,", li->stream_fd->socket.local.port);
+			break;
+		case LOG_INFO_STR:
+			json_str_field(s, "ID", li->str->s, li->str->len);
+			break;
+		case LOG_INFO_C_STRING:
+			json_str_field(s, "ID", li->cstr, strlen(li->cstr));
+			break;
+		case LOG_INFO_ICE_AGENT:
+			json_str_field(s, "ID", li->ice_agent->call->callid.s, li->ice_agent->call->callid.len);
+			json_str_field(s, "tag", li->ice_agent->media->monologue->tag.s,
+					li->ice_agent->media->monologue->tag.len);
+			g_string_append_printf(s, "\"index\":%u,", li->ice_agent->media->index);
+			break;
+		case LOG_INFO_MEDIA:
+			json_str_field(s, "ID", li->call->callid.s, li->call->callid.len);
+			json_str_field(s, "tag", li->media->monologue->tag.s, li->media->monologue->tag.len);
+			g_string_append_printf(s, "\"index\":%u,", li->media->index);
+			break;
+	}
+
+	if (s->len >= prefix_len)
+		s->len = 0;
+	memcpy(prefix, s->str, s->len);
+	prefix[s->len] = 0;
+}
+
 void __ilog(int prio, const char *fmt, ...) {
 	char prefix[300];
 	va_list ap;
@@ -154,11 +214,10 @@ void __ilog(int prio, const char *fmt, ...) {
 }
 
 void log_format(enum log_format f) {
-	if (f >= __LF_LAST)
+	if (f >= __LF_LAST || !ilog_prefix_funcs[f] || !log_line_funcs[f])
 		die("Invalid log format enum");
 	ilog_prefix = ilog_prefix_funcs[f];
-	if (!ilog_prefix)
-		die("Invalid log format enum");
+	log_line = log_line_funcs[f];
 }
 
 void cdrlog(const char* cdrbuffer) {

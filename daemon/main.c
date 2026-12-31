@@ -739,7 +739,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 	g_autofree char *log_facility_cdr_s = NULL;
 	g_autofree char *log_facility_rtcp_s = NULL;
 	g_autofree char *log_facility_dtmf_s = NULL;
-	g_autofree char *log_format = NULL;
+	g_autofree char *log_format_s = NULL;
 	bool sip_source = false;
 	g_autofree char *homerp = NULL;
 	g_autofree char *homerproto = NULL;
@@ -876,7 +876,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "dtmf-digit-delay", 0,0,G_OPTION_ARG_INT,	&rtpe_config.dtmf_digit_delay,	"Delay in ms between DTMF digit for trigger detection",	NULL },
 		{ "dtmf-no-log-injects", 0,0,G_OPTION_ARG_NONE, &rtpe_config.dtmf_no_log_injects,  "Disable DTMF logging for events created by inject-DTMF function", NULL},
 #endif
-		{ "log-format",	0, 0,	G_OPTION_ARG_STRING,	&log_format,	"Log prefix format",		"default|parsable"},
+		{ "log-format",	0, 0,	G_OPTION_ARG_STRING,	&log_format_s,	"Log prefix format",		"default|parsable|json"},
 		{ "xmlrpc-format",'x', 0, G_OPTION_ARG_INT,	&rtpe_config.fmt,	"XMLRPC timeout request format to use. 0: SEMS DI, 1: call-id only, 2: Kamailio",	"INT"	},
 		{ "lightweight",0,0,	G_OPTION_ARG_NONE,	&rtpe_config.lightweight,	"Decrease use of memory arenas",	NULL	},
 		{ "num-threads",  0, 0, G_OPTION_ARG_INT,	&rtpe_config.num_threads,	"Number of worker threads to create",	"INT"	},
@@ -1061,6 +1061,19 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 				},
 				{ 0 },
 			});
+
+	if (log_format_s) {
+		if (!strcmp(log_format_s, "default"))
+			rtpe_config.log_format = LF_DEFAULT;
+		else if (!strcmp(log_format_s, "parsable"))
+			rtpe_config.log_format = LF_PARSABLE;
+		else if (!strcmp(log_format_s, "json"))
+			rtpe_config.log_format = LF_JSON;
+		else
+			die("Invalid --log-format option");
+	}
+
+	log_format(rtpe_config.log_format);
 
 	// default values, if not configured
 	if (rtpe_config.rec_method == NULL)
@@ -1425,15 +1438,6 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 			print_available_log_facilities();
 			die("Invalid log facility for DTMF '%s' (--log-facility-dtmf)", log_facility_dtmf_s);
 		}
-	}
-
-	if (log_format) {
-		if (!strcmp(log_format, "default"))
-			rtpe_config.log_format = LF_DEFAULT;
-		else if (!strcmp(log_format, "parsable"))
-			rtpe_config.log_format = LF_PARSABLE;
-		else
-			die("Invalid --log-format option");
 	}
 
 	if (debug_srtp)
@@ -1900,7 +1904,6 @@ static void init_everything(charp_ht templates) {
 	bufferpool_init();
 	rtpe_now = now_us();
 	log_init(rtpe_common_config_ptr->log_name);
-	log_format(rtpe_config.log_format);
 	recording_fs_init(rtpe_config.spooldir, rtpe_config.rec_method, rtpe_config.rec_format);
 	rtpe_ssl_init();
 
