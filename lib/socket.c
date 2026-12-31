@@ -2,6 +2,7 @@
 #include <glib.h>
 #include <unistd.h>
 #include <errno.h>
+#include <assert.h>
 #include <netdb.h>
 #include <netinet/ip.h>
 #include <netinet/ip6.h>
@@ -46,6 +47,8 @@ static unsigned int __ip6_packet_header(unsigned char *, const endpoint_t *, con
 		unsigned int);
 static void __ip4_cmsg_pktinfo(struct cmsghdr *, const sockaddr_t *);
 static void __ip6_cmsg_pktinfo(struct cmsghdr *, const sockaddr_t *);
+static void __ip4_cmsg_tos(struct cmsghdr *, unsigned int);
+static void __ip6_cmsg_tos(struct cmsghdr *, unsigned int);
 
 
 
@@ -81,6 +84,7 @@ static struct socket_family __socket_families[__SF_LAST] = {
 		.kernel2endpoint	= __ip4_kernel2endpoint,
 		.packet_header		= __ip4_packet_header,
 		.cmsg_pktinfo		= __ip4_cmsg_pktinfo,
+		.cmsg_tos		= __ip4_cmsg_tos,
 	},
 	[SF_IP6] = {
 		.af			= AF_INET6,
@@ -105,6 +109,7 @@ static struct socket_family __socket_families[__SF_LAST] = {
 		.kernel2endpoint	= __ip6_kernel2endpoint,
 		.packet_header		= __ip6_packet_header,
 		.cmsg_pktinfo		= __ip6_cmsg_pktinfo,
+		.cmsg_tos		= __ip6_cmsg_tos,
 	},
 };
 
@@ -350,6 +355,24 @@ static ssize_t __ip4_recvfrom_to(socket_t *s, void *buf, size_t len, endpoint_t 
 static ssize_t __ip6_recvfrom_to(socket_t *s, void *buf, size_t len, endpoint_t *ep, sockaddr_t *to) {
 	return __ip_recvfrom_options(s, buf, len, ep, NULL, to, __ip6_pktinfo_parse);
 }
+ssize_t socket_sendmsg_direct(socket_t *s, const struct msghdr *mh) {
+	if (!s->duplicate)
+		return sendmsg(s->fd, mh, 0);
+
+	// these sockets are used only for media, which has no other control data
+	assert(mh->msg_control == NULL);
+
+	union {
+		struct cmsghdr cm;
+		char buf[CMSG_SPACE(sizeof(int))];
+	} ctrl = {0};
+	struct msghdr mh_tos = *mh;
+	mh_tos.msg_control = &ctrl;
+	mh_tos.msg_controllen = sizeof(ctrl);
+	s->family->cmsg_tos(&ctrl.cm, s->tos);
+
+	return sendmsg(s->fd, &mh_tos, 0);
+}
 ssize_t socket_sendmsg(socket_t *s, struct msghdr *mh, const endpoint_t *ep) {
 	struct sockaddr_storage sin;
 
@@ -359,13 +382,17 @@ ssize_t socket_sendmsg(socket_t *s, struct msghdr *mh, const endpoint_t *ep) {
 		mh->msg_namelen = s->family->sockaddr_size;
 	}
 
-	return sendmsg(s->fd, mh, 0);
+	return socket_sendmsg_direct(s, mh);
 }
 ssize_t socket_sendto(socket_t *s, const void *buf, size_t len, const endpoint_t *ep) {
 	struct sockaddr_storage sin;
 
 	if (!ep->address.family)
 		return -1;
+	if (s->duplicate) {
+		struct iovec iov = { .iov_base = (void *) buf, .iov_len = len };
+		return socket_sendmsg(s, &(struct msghdr) { .msg_iov = &iov, .msg_iovlen = 1 }, ep);
+	}
 	ep->address.family->endpoint2sockaddr(&sin, ep);
 	return sendto(s->fd, buf, len, 0, (void *) &sin, ep->address.family->sockaddr_size);
 }
@@ -425,6 +452,18 @@ static void __ip6_cmsg_pktinfo(struct cmsghdr *cm, const sockaddr_t *addr) {
 	ZERO(*pi);
 	pi->ipi6_addr = addr->ipv6;
 	cm->cmsg_len = CMSG_LEN(sizeof(*pi));
+}
+static void __cmsg_int(struct cmsghdr *cm, int level, int type, int val) {
+	cm->cmsg_level = level;
+	cm->cmsg_type = type;
+	cm->cmsg_len = CMSG_LEN(sizeof(val));
+	memcpy(CMSG_DATA(cm), &val, sizeof(val));
+}
+static void __ip4_cmsg_tos(struct cmsghdr *cm, unsigned int tos) {
+	__cmsg_int(cm, IPPROTO_IP, IP_TOS, tos);
+}
+static void __ip6_cmsg_tos(struct cmsghdr *cm, unsigned int tos) {
+	__cmsg_int(cm, IPPROTO_IPV6, IPV6_TCLASS, tos);
 }
 static void __ip4_endpoint2kernel(struct re_address *ra, const endpoint_t *ep) {
 	ZERO(*ra);

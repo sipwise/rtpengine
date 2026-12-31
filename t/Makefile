@@ -152,7 +152,7 @@ include ../lib/common.Makefile
 	daemon-tests-dtx-dtmf-pt \
 	#
 
-TESTS := test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
+TESTS := test-bitstr test-str test-socket aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS += test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
 TESTS += test-sequencer
@@ -504,6 +504,8 @@ daemon-tests-dtx-dtmf-pt:	daemon-test-deps
 test-bitstr:	test-bitstr.o
 
 test-str:	test-str.o
+
+test-socket:	test-socket.o $(COMMONOBJS) ../lib/arena.o ../lib/socket.o log.o
 
 test-mix-buffer:	test-mix-buffer.o \
 	$(COMMONOBJS) \

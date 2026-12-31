@@ -78,6 +78,7 @@ struct socket_family {
 	unsigned int			(*packet_header)(unsigned char *, const endpoint_t *, const endpoint_t *,
 						unsigned int);
 	void				(*cmsg_pktinfo)(struct cmsghdr *, const sockaddr_t *);
+	void				(*cmsg_tos)(struct cmsghdr *, unsigned int);
 };
 struct socket_address {
 	sockfamily_t			*family;
@@ -96,6 +97,7 @@ struct socket {
 	endpoint_t			local;
 	endpoint_t			remote;
 	unsigned int			tos;
+	bool				duplicate; // options would affect others: set TOS per packet
 };
 
 
@@ -109,6 +111,7 @@ bool socket_getsockname(socket_t *s);
 bool socket_timestamping(socket_t *s);
 ssize_t socket_recvfrom(socket_t *s, void *buf, size_t len, endpoint_t *ep);
 ssize_t socket_recvfrom_ts(socket_t *s, void *buf, size_t len, endpoint_t *ep, int64_t *);
+ssize_t socket_sendmsg_direct(socket_t *s, const struct msghdr *mh);
 ssize_t socket_sendmsg(socket_t *s, struct msghdr *mh, const endpoint_t *ep);
 ssize_t socket_sendto(socket_t *s, const void *buf, size_t len, const endpoint_t *ep);
 int socket_error(socket_t *s);
@@ -182,9 +185,6 @@ INLINE bool is_addr_unspecified(const sockaddr_t *a) {
 }
 INLINE bool socket_listen(socket_t *s, int backlog) {
 	return listen(s->fd, backlog) == 0;
-}
-INLINE ssize_t socket_sendmsg_direct(socket_t *s, struct msghdr *mh) {
-	return sendmsg(s->fd, mh, 0);
 }
 
 #define socket_recvfrom_to(s,a...) (s)->family->recvfrom_to((s), a)
@@ -280,6 +280,8 @@ INLINE int socket_cpu_affinity(socket_t *s, int cpu) {
 	errno = ENOTSUP;
 	return -1;
 #else
+	if (s->duplicate)
+		return 0;
 	return setsockopt(s->fd, SOL_SOCKET, SO_INCOMING_CPU, &cpu, sizeof(cpu));
 #endif
 }
@@ -371,7 +373,8 @@ INLINE bool endpoint_parse_any_str(endpoint_t *d, str *s) {
 #define endpoint_packet_header(o, src, dst, len) (dst)->address.family->packet_header(o, src, dst, len)
 
 INLINE void set_tos(socket_t *s, unsigned int tos) {
-	s->family->tos(s, tos);
+	if (!s->duplicate)
+		s->family->tos(s, tos);
 	s->tos = tos;
 }
 INLINE void set_pmtu_disc(socket_t *s, int opt) {
