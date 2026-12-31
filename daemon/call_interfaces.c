@@ -718,6 +718,11 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char *addr)
 
 	dequeue_sdp_fragments(from_ml);
 
+	// the write below is due: keep the call timer from writing it as well
+	// once the lock is released
+	if (rtpe_redis_write && !flags.no_redis_update)
+		atomic64_set_na(&call->last_redis_update_us, rtpe_now);
+
 	rwlock_unlock_w(&call->master_lock);
 
 	if (!flags.no_redis_update) {
