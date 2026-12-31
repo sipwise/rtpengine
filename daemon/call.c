@@ -5980,10 +5980,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 	// move all contained objects: we have to renumber all unique IDs, and redirect any
 	// `call` pointers
 
-	unsigned int last_id = call->monologues.head->unique_id;
 	while (call2->monologues.head) {
 		__auto_type ml = i_queue_pop_head(&call2->monologues);
-		ml->unique_id = ++last_id;
+		ml->unique_id = call->monologues.length;
 		ml->call = call;
 		i_queue_push_tail(&call->monologues, ml);
 		t_hash_table_insert(call->tags, &ml->tag, ml);
@@ -5995,10 +5994,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 			t_hash_table_insert(call->labels, &ml->label, ml);
 	}
 
-	last_id = call->medias.head->unique_id;
 	while (call2->medias.head) {
 		__auto_type media = i_queue_pop_head(&call2->medias);
-		media->unique_id = ++last_id;
+		media->unique_id = call->medias.length;
 		media->call = call;
 		i_queue_push_tail(&call->medias, media);
 
@@ -6019,10 +6017,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 
 	t_hash_table_foreach_remove(call2->sdp_fragments, fragment_move, call);
 
-	last_id = call->streams.head->unique_id;
 	while (call2->streams.head) {
 		__auto_type stream = i_queue_pop_head(&call2->streams);
-		stream->unique_id = ++last_id;
+		stream->unique_id = call->streams.length;
 		stream->call = call;
 		i_queue_push_tail(&call->streams, stream);
 
@@ -6037,10 +6034,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 		}
 	}
 
-	last_id = call->stream_fds.head->data->unique_id;
 	while (call2->stream_fds.head) {
 		__auto_type sfd = t_queue_pop_head(&call2->stream_fds);
-		sfd->unique_id = ++last_id;
+		sfd->unique_id = call->stream_fds.length;
 		// call objects are held by reference here
 		if (sfd->call) {
 			obj_release(sfd->call);
@@ -6049,10 +6045,9 @@ static bool call_merge(call_t *call, call_t *call2) {
 		t_queue_push_tail(&call->stream_fds, sfd);
 	}
 
-	last_id = call->endpoint_maps.head->unique_id;
 	while (call2->endpoint_maps.head) {
 		__auto_type endpoint_map = i_queue_pop_head(&call2->endpoint_maps);
-		endpoint_map->unique_id = ++last_id;
+		endpoint_map->unique_id = call->endpoint_maps.length;
 		i_queue_push_tail(&call->endpoint_maps, endpoint_map);
 	}
 
