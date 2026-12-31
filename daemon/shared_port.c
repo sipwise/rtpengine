@@ -4,8 +4,16 @@
  * With `shared-port` set, all calls use the same local port (and the next one for RTCP)
  * instead of taking ports from the port range. With `shared-port-pairs` larger than one,
  * the media sections of a call are spread over that many pairs of ports. The packets are
- * told apart by their source address and port, which must be the ones that were signalled
- * (symmetric RTP). Anything else is dropped: a guess could put media into the wrong call.
+ * told apart like this:
+ *
+ * - By their source address and port, which must be the ones that were signalled (symmetric
+ *   RTP).
+ *
+ * - Packets from elsewhere, such as from peers behind NAT, are accepted only if exactly one
+ *   stream was signalled with their SSRC (a=ssrc) and its peer's address hasn't been confirmed
+ *   yet. Their address then belongs to this stream.
+ *
+ * Anything else is dropped: a guess could put media into the wrong call.
  *
  * The port is opened once per thread with SO_REUSEPORT. The kernel then distributes the
  * packets by source address and port, which keeps each stream in order. Each stream_fd
@@ -23,6 +31,8 @@
 
 #include "media_socket.h"
 #include "call.h"
+#include "rtplib.h"
+#include "rtcplib.h"
 #include "log_d.h"
 #include "poller.h"
 #include "iptables.h"
@@ -38,15 +48,17 @@
 struct shared_stream {
 	GQueue			claims;
 
-	endpoint_t		remote; // as last signalled
+	// as last signalled:
+	endpoint_t		remote;
+	struct sdp_ssrcs	ssrcs;
 };
 
 // A stream that expects media from a remote endpoint
 struct shared_claim {
 	struct shared_remote	*remote;
 	stream_fd		*sfd; // holds a reference
-	bool			weak; // another call may take over: endpoint has changed, or
-				      // call is being deleted
+	bool			weak; // another call may take over: endpoint has changed, call is
+				      // being deleted, or not signalled
 };
 
 struct shared_remote {
@@ -61,6 +73,8 @@ static void shared_remote_free(struct shared_remote *r) {
 
 TYPED_GHASHTABLE(shared_remotes_ht, endpoint_t, struct shared_remote, endpoint_hash, endpoint_eq,
 		NULL, shared_remote_free)
+// without references
+TYPED_GHASHTABLE(shared_ssrcs_ht, void, GQueue, g_direct_hash, g_direct_equal, NULL, g_queue_free)
 
 struct shared_listener {
 	struct obj		obj; // must be first
@@ -77,6 +91,7 @@ struct shared_port {
 
 	rwlock_t		lock;
 	shared_remotes_ht	remotes;
+	shared_ssrcs_ht		ssrcs;
 
 	atomic64		unknown; // packets from unknown sources
 	atomic64		unknown_log_us;
@@ -126,6 +141,53 @@ static void shared_claim_free(struct shared_port *sp, struct shared_claim *c) {
 }
 
 // sp->lock must be held in W
+static void shared_ssrcs_set(struct shared_port *sp, stream_fd *sfd, const struct sdp_ssrcs *ssrcs) {
+	struct sdp_ssrcs *cur = &sfd->shared->ssrcs;
+
+	if (!memcmp(cur, ssrcs, sizeof(*cur)))
+		return;
+
+	for (unsigned int i = 0; i < cur->num; i++) {
+		void *key = GUINT_TO_POINTER(cur->ssrc[i]);
+		GQueue *sfds = t_hash_table_lookup(sp->ssrcs, key);
+		g_queue_remove(sfds, sfd);
+		if (!sfds->length)
+			t_hash_table_remove(sp->ssrcs, key);
+	}
+
+	*cur = *ssrcs;
+
+	for (unsigned int i = 0; i < cur->num; i++) {
+		void *key = GUINT_TO_POINTER(cur->ssrc[i]);
+		GQueue *sfds = t_hash_table_lookup(sp->ssrcs, key);
+		if (!sfds) {
+			sfds = g_queue_new();
+			t_hash_table_insert(sp->ssrcs, key, sfds);
+		}
+		g_queue_push_tail(sfds, sfd);
+	}
+}
+
+// The only stream that expects the SSRC of this packet, if there is one. sp->lock must be held
+static stream_fd *shared_ssrc_owner(struct shared_port *sp, const str *s) {
+	uint32_t ssrc;
+
+	if (s->len < sizeof(struct rtp_header) && s->len < sizeof(struct rtcp_packet))
+		return NULL;
+	if ((s->s[0] & 0xc0) != 0x80)
+		return NULL; // neither RTP nor RTCP
+	if (rtcp_demux_is_rtcp(s))
+		ssrc = ((struct rtcp_packet *) s->s)->ssrc;
+	else if (s->len >= sizeof(struct rtp_header))
+		ssrc = ((struct rtp_header *) s->s)->ssrc;
+	else
+		return NULL;
+
+	GQueue *sfds = t_hash_table_lookup(sp->ssrcs, GUINT_TO_POINTER(ntohl(ssrc)));
+	return sfds && sfds->length == 1 ? sfds->head->data : NULL;
+}
+
+// sp->lock must be held in W
 static void shared_claim_set(struct shared_port *sp, const endpoint_t *remote, stream_fd *sfd) {
 	__auto_type r = t_hash_table_lookup(sp->remotes, remote);
 	if (!r) {
@@ -168,11 +230,52 @@ static void shared_claim_set(struct shared_port *sp, const endpoint_t *remote, s
 	}
 
 	// the private addresses of peers behind different NATs can be the same
-	if (shared_remote_owner(r) != c)
+	if (shared_remote_owner(r) != c && !sfd->shared->ssrcs.num)
 		ilog(LOG_WARN, "Remote endpoint %s%s%s is in use by another call on shared port %s, "
 				"which keeps receiving its media until it ends",
 				FMT_M(endpoint_print_buf(remote)),
 				endpoint_print_buf(&sp->local));
+}
+
+static struct shared_claim *shared_claim_find(struct shared_remote *r, const stream_fd *sfd) {
+	for (GList *l = r ? r->claims.head : NULL; l; l = l->next) {
+		struct shared_claim *c = l->data;
+		if (c->sfd == sfd)
+			return c;
+	}
+	return NULL;
+}
+
+// The media of this stream comes from here, but that wasn't signalled. sp->lock must be held in W
+static void shared_claim_set_learned(struct shared_port *sp, const endpoint_t *remote, stream_fd *sfd) {
+	struct shared_stream *ss = sfd->shared;
+
+	shared_claim_set(sp, remote, sfd);
+	struct shared_claim *c = shared_claim_find(t_hash_table_lookup(sp->remotes, remote), sfd);
+	shared_claim_set_weak(c); // and becomes the first one
+	g_queue_remove(&ss->claims, c);
+	g_queue_push_tail(&ss->claims, c); // the latest one
+}
+
+// The media of a stream with a known SSRC comes from here instead of its signalled endpoint, which
+// can be a private address that another peer really has. sp->lock must be held in W
+static void shared_claim_learned(struct shared_port *sp, const endpoint_t *remote, stream_fd *sfd, bool take) {
+	struct shared_stream *ss = sfd->shared;
+
+	if (!ss->ssrcs.num || !remote->port || !remote->address.family)
+		return;
+
+	__auto_type r = t_hash_table_lookup(sp->remotes, remote);
+	struct shared_claim *c = shared_claim_find(r, sfd);
+	if (c && !c->weak)
+		return; // this is the signalled one
+
+	for (GList *l = ss->claims.head; l; l = l->next)
+		shared_claim_set_weak(l->data);
+	if (r && !take)
+		return;
+
+	shared_claim_set_learned(sp, remote, sfd);
 }
 
 static bool has_media(const struct packet_stream *ps) {
@@ -198,10 +301,13 @@ static bool endpoint_usable(const endpoint_t *ep) {
 }
 
 /**
- * Expect the media of each stream from the endpoint that was last signalled for it. Only does
- * something if that has changed.
+ * Expect the media of each stream from the endpoint, and with the SSRCs, that were last
+ * signalled for it. Only does something if one of these has changed, so that signalling without a
+ * change doesn't affect what has been learned since.
  */
 void shared_port_update(call_t *call) {
+	static const struct shared_stream none;
+
 	if (!shared_ports.length)
 		return;
 
@@ -217,7 +323,7 @@ void shared_port_update(call_t *call) {
 			if (!ss)
 				continue;
 
-			endpoint_t remote = {0};
+			struct shared_stream want = none;
 			// a stream_fd that isn't in the list has been replaced. The streams of a bundle
 			// use those of its head, to which they belong
 			bool active = ps && ps->sfds.length && has_media(ps);
@@ -225,43 +331,131 @@ void shared_port_update(call_t *call) {
 
 			if (active) {
 				// not ps->endpoint, which can be changed by late packets from the previous one
-				remote = ps->advertised_endpoint;
-				if (!endpoint_usable(&remote))
-					remote = ss->remote; // on hold
+				want.remote = ps->advertised_endpoint;
+				if (!endpoint_usable(&want.remote))
+					want.remote = ss->remote; // on hold
 			}
+			if (current)
+				want.ssrcs = ps->media->ssrcs;
 
 			RWLOCK_W(&sp->lock);
 
 			if (!pass) {
-				shared_claims_set_weak(sfd, active ? &remote : NULL);
-				if (!current)
-					ZERO(ss->remote);
+				shared_claims_set_weak(sfd, active ? &want.remote : NULL);
+				if (!current) {
+					shared_ssrcs_set(sp, sfd, &none.ssrcs);
+					ss->remote = none.remote;
+				}
 				continue;
 			}
 
 			if (!current)
 				continue;
 
-			if (!remote.port || sfd->socket.family != remote.address.family)
+			shared_ssrcs_set(sp, sfd, &want.ssrcs);
+
+			if (!want.remote.port || sfd->socket.family != want.remote.address.family)
 				continue;
-			if (ss->remote.port && endpoint_eq(&ss->remote, &remote))
+			if (ss->remote.port && endpoint_eq(&ss->remote, &want.remote))
 				continue;
 
-			ss->remote = remote;
-			shared_claim_set(sp, &remote, sfd);
+			ss->remote = want.remote;
+			shared_claim_set(sp, &want.remote, sfd);
+			shared_claim_learned(sp, &ps->learned_endpoint, sfd, false);
 		}
 	}
 }
 
+// The packet has the SSRC of this stream, but isn't from its endpoint. Expect the media from there,
+// unless the peer's address has been confirmed already. Returns false if the stream doesn't want it
+static bool shared_port_learn(struct shared_port *sp, const endpoint_t *src, const str *s, stream_fd *sfd) {
+	RWLOCK_R(&sfd->call->master_lock);
+
+	struct packet_stream *ps = sfd->stream;
+	if (!ps || !sfd->shared || ps->el_flags == EL_OFF)
+		return false;
+	// same logic as for other ports: undecided until some time after the last signalling
+	// event, and only packets that could be decrypted count
+	if (sfd->confirmed && !PS_ISSET(ps, MEDIA_HANDOVER))
+		return false;
+
+	RWLOCK_W(&sp->lock);
+
+	// things may have changed in the meantime
+	if (shared_ssrc_owner(sp, s) != sfd)
+		return false;
+	__auto_type r = t_hash_table_lookup(sp->remotes, src);
+	if (r && !shared_remote_owner(r)->weak)
+		return false;
+
+	shared_claim_learned(sp, src, sfd, true);
+
+	log_info_stream_fd(sfd);
+	ilog(LOG_INFO | LOG_FLAG_LIMIT, "Expecting media from %s%s%s on shared port %s because of its SSRC",
+			FMT_M(endpoint_print_buf(src)), endpoint_print_buf(&sp->local));
+	log_info_pop();
+	return true;
+}
+
+// The peer's address has been confirmed: nothing is expected from the other ones any more.
+// call->master_lock must be held
+static void shared_port_confirmed(stream_fd *sfd, const endpoint_t *src) {
+	struct shared_port *sp = sfd->spl.shared;
+	struct packet_stream *ps = sfd->stream;
+	struct shared_stream *ss = sfd->shared;
+	if (!ss || !ps || !ss->ssrcs.num)
+		return;
+
+	RWLOCK_W(&sp->lock);
+
+	for (GList *l = ss->claims.head, *next; l; l = next) {
+		struct shared_claim *c = l->data;
+		next = l->next;
+		if (endpoint_eq(&c->remote->endpoint, &ps->advertised_endpoint))
+			continue;
+		if (!endpoint_eq(&c->remote->endpoint, src))
+			shared_claim_free(sp, c);
+	}
+	if (endpoint_eq(src, &ps->advertised_endpoint))
+		shared_claim_set(sp, src, sfd); // not learned after all
+}
+
 // returns a new reference, or NULL
-static stream_fd *shared_port_lookup(struct shared_port *sp, const endpoint_t *src) {
+static stream_fd *shared_port_lookup(struct shared_port *sp, const endpoint_t *src, const str *s) {
+	g_autoptr(stream_fd) sfd = NULL, by_ssrc = NULL;
+
 	{
 		RWLOCK_R(&sp->lock);
 
 		__auto_type r = t_hash_table_lookup(sp->remotes, src);
-		if (r)
-			return obj_get(shared_remote_owner(r)->sfd);
+		struct shared_claim *c = r ? shared_remote_owner(r) : NULL;
+		if (c && !c->weak && (r->claims.length == 1 || !c->sfd->shared->ssrcs.num))
+			return obj_get(c->sfd);
+
+		stream_fd *other = shared_ssrc_owner(sp, s);
+
+		// if several streams use this address, then the SSRC chooses
+		for (GList *l = c ? r->claims.head : NULL; l && other; l = l->next) {
+			struct shared_claim *o = l->data;
+			if (o->sfd == other) {
+				c = o;
+				break;
+			}
+		}
+
+		if (c) {
+			sfd = obj_get(c->sfd);
+			if (!c->weak)
+				return g_steal_pointer(&sfd);
+		}
+		if (other && other != sfd)
+			by_ssrc = obj_get(other);
 	}
+
+	if (by_ssrc && shared_port_learn(sp, src, s, by_ssrc))
+		return g_steal_pointer(&by_ssrc);
+	if (sfd)
+		return g_steal_pointer(&sfd);
 
 	// anyone can send these, so don't log each one
 	atomic64_inc_na(&sp->unknown);
@@ -303,7 +497,8 @@ static void shared_port_readable(int fd, void *p) {
 
 			rtpe_now = now_us(); // we may stay in this loop for long
 
-			stream_fd *sfd = shared_port_lookup(sl->port, &src);
+			stream_fd *sfd = shared_port_lookup(sl->port, &src,
+					&STR_LEN(buf + RTP_BUFFER_HEAD_ROOM, ret));
 			if (!sfd) {
 				bufferpool_unref(buf);
 				continue;
@@ -386,6 +581,7 @@ static void shared_port_detach(stream_fd *sfd) {
 	{
 		RWLOCK_W(&sp->lock);
 
+		shared_ssrcs_set(sp, sfd, &(struct sdp_ssrcs) {0});
 		while ((c = g_queue_peek_head(&ss->claims)))
 			shared_claim_free(sp, c);
 		sfd->shared = NULL;
@@ -406,6 +602,7 @@ static const struct port_ops shared_port_ops = {
 	.attach = shared_port_attach,
 	.detach = shared_port_detach,
 	.close = shared_port_close,
+	.confirmed = shared_port_confirmed,
 	.kernel = false, // it looks up its targets by local address only
 };
 
@@ -416,6 +613,7 @@ static struct shared_port *shared_port_new(struct intf_spec *spec, unsigned int 
 	sp->local.port = port;
 	rwlock_init(&sp->lock);
 	sp->remotes = shared_remotes_ht_new();
+	sp->ssrcs = shared_ssrcs_ht_new();
 	sp->listeners = g_new0(struct shared_listener *, rtpe_config.num_threads);
 
 	for (unsigned int i = 0; i < rtpe_config.num_threads; i++) {
@@ -507,6 +705,7 @@ void shared_ports_free(void) {
 		}
 		g_free(sp->listeners);
 		t_hash_table_destroy(sp->remotes);
+		t_hash_table_destroy(sp->ssrcs);
 		rwlock_destroy(&sp->lock);
 		g_free(sp);
 	}

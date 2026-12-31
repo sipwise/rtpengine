@@ -329,17 +329,37 @@ at the command line. See the __\-\-config-file__ option below for details.
     which must be the ones that the peer advertises in its SDP (symmetric RTP),
     with a different port for each stream. All others are dropped, so:
 
-    * Endpoint learning has no effect. Peers behind NAT work only if the
-      signalled address is the public one and the NAT keeps the port.
+    * Peers behind NAT need to advertise the SSRC of their media (__a=ssrc__),
+      unless the signalled address is the public one and the NAT keeps the
+      port. See below.
     * Media that arrives before the SDP of its sender is dropped.
     * If two calls signal the same remote endpoint, then the first one gets the
-      media until it ends or changes its endpoint. Calls should therefore always
+      media until it ends or changes its endpoint, unless both have advertised
+      SSRCs that tell them apart. Calls should therefore always
       be deleted: one that isn't takes the media of the next call from the same
       endpoint, which also keeps it from timing out. A second instance with a
       shared port as peer, or a call that passes through the same instance
       twice, therefore doesn't work.
     * A caller can claim the endpoint of a call that hasn't been signalled yet.
       Use this option only with peers whose SDP is trusted, such as an SBC.
+
+    A packet from an address that wasn't signalled is accepted if its SSRC is one
+    of those (up to eight per media section) that exactly one stream on this port
+    has advertised, and its address is then used for this stream. As on other
+    ports, the address can change until it's confirmed: with the default
+    __endpoint-learning__ mode this is three seconds after the last signalling
+    event, and with __media-handover__ it always can. With learning set to __off__
+    only the signalled address is used. Until it's confirmed, the SSRC is the only
+    protection against someone else's packets. Also note:
+
+    * Another call can use a learned address too, for example when the NAT reuses
+      the port: with an SSRC of its own it gets the packets that have this SSRC
+      or an unknown one, and if it signals the address without an SSRC, then all
+      of them.
+    * If a peer behind NAT signals a private address that another peer really
+      has, then both should advertise their SSRC.
+    * DTLS packets have no SSRC, so DTLS-SRTP doesn't work from behind NAT.
+    * With BUNDLE only the SSRCs of the first media section are used.
 
     All calls share the receive buffers of a few sockets. For more than about
     1000 calls either give the daemon the *CAP_NET_ADMIN* capability, or raise

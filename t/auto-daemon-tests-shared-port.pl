@@ -3,6 +3,7 @@
 use strict;
 use warnings;
 use NGCP::Rtpengine::Test;
+use NGCP::Rtpclient::SRTP;
 use NGCP::Rtpengine::AutoTest;
 use Test::More;
 
@@ -269,6 +270,191 @@ my ($b19) = new_call_nc([qw(198.51.100.86 3010)]);
 setup_call('call 19', qw(198.51.100.85 2004 198.51.100.86 3010));
 media_ok($s[2], 7000, $b19, 0x19, $s[5]);
 media_ok($s[0], 7000, $s[3], 0xc0, $b19);
+
+
+# peers behind NAT: found by the SSRC in their SDP
+
+sub sdp_ssrc {
+	my ($ip, $port, @ssrcs) = @_;
+	return "v=0\no=- 1545997027 1 IN IP4 $ip\ns=tester\nc=IN IP4 $ip\nt=0 0\nm=audio $port RTP/AVP 0\n"
+		. join('', map { "a=ssrc:$_ cname:x\na=ssrc:$_ msid:y z\n" } @ssrcs);
+}
+sub wrong_source {
+	my ($from, $ssrc, @others) = @_;
+	$ts += 160;
+	snd($from, 7000, rtp(0, $ts / 160, $ts, $ssrc, "\xff" x 160));
+	rcv_no($_) for @others;
+}
+sub nat_signal {
+	my ($name, $a, $b, %flags) = @_;
+	my $o = rtpe_req('offer', $name, { 'from-tag' => ft(), sdp => sdp_ssrc(@$a), %flags });
+	rtpe_req('answer', $name, { 'from-tag' => ft(), 'to-tag' => tt(), sdp => sdp_ssrc(@$b), %flags });
+	return $o;
+}
+
+# two callers with the same private address
+my ($n1, $m1, $n2, $m2, $n1x, $n1c, $m1c) = new_call([qw(198.51.100.60 40000)], [qw(198.51.100.62 3000)],
+	[qw(198.51.100.61 40000)], [qw(198.51.100.62 3002)], [qw(198.51.100.60 40002)],
+	[qw(198.51.100.60 40001)], [qw(198.51.100.62 3001)]);
+my $o1 = nat_signal('NAT 1', [qw(192.168.1.2 2000), 0x101, 4000000001], [qw(198.51.100.62 3000)]);
+like($o1->{sdp}, qr/a=ssrc:257 cname:x\r\n.*a=ssrc:4000000001 cname:x\r\n/s, 'a=ssrc is passed on');
+my @n1 = ('call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt());
+new_call_nc();
+nat_signal('NAT 2', [qw(192.168.1.2 2000), 0x102], [qw(198.51.100.62 3002)]);
+my @nat = ($n1, $m1, $n2, $m2, $n1x);
+media_dropped($n1, 7000, @nat);
+for (1 .. 2) {
+	media_ok($n2, 7000, $m2, 0x102, @nat);
+	media_ok($n1, 7000, $m1, 4000000001, @nat);
+	media_ok($m1, 7000, $n1, 0x111, @nat);
+	media_ok($m2, 7000, $n2, 0x112, @nat);
+}
+# the address remains when the SSRC changes
+media_ok($n1, 7000, $m1, 0x1ff, @nat);
+# RTCP
+$sr = pack('CCnNNNNNN', 0x80, 200, 6, 0x101, 0, 0, 3000, 1, 160);
+snd($n1c, 7001, $sr);
+rcv($m1c, 7001, qr/^\x80\xc8\x00\x06/s);
+
+# hold and resume
+nat_signal('NAT 1 hold', [qw(0.0.0.0 2000), 0x101], [qw(198.51.100.62 3000)], @n1);
+nat_signal('NAT 1 resume', [qw(192.168.1.2 2000), 0x101], [qw(198.51.100.62 3000)], @n1);
+media_ok($n1, 7000, $m1, 0x101, @nat);
+media_ok($m1, 7000, $n1, 0x111, @nat);
+
+# re-invite: late packets from the previous port, then the new one
+nat_signal('NAT 1 re-invite', [qw(192.168.1.2 2002), 0x101], [qw(198.51.100.62 3000)], @n1);
+media_ok($n1, 7000, $m1, 0x101, @nat);
+for (1 .. 2) {
+	media_ok($n1x, 7000, $m1, 0x101, @nat);
+	media_ok($m1, 7000, $n1x, 0x111, @nat);
+}
+
+# the next call from the same port of the NAT, while the previous one is still there
+my ($m3) = new_call_nc([qw(198.51.100.62 3004)]);
+nat_signal('NAT 3', [qw(192.168.1.2 2002), 0x103], [qw(198.51.100.62 3004)]);
+my @n3 = ('call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt());
+media_ok($n1x, 7000, $m3, 0x103, @nat);
+media_ok($m3, 7000, $n1x, 0x113, @nat);
+# and after deletion of the previous one, with the same SSRC
+rtpe_req('delete', 'delete NAT 3', { @n3 });
+media_ok($n1x, 7000, $m3, 0x103, @nat);
+my ($m4) = new_call_nc([qw(198.51.100.62 3006)]);
+nat_signal('NAT 4', [qw(192.168.1.2 2002), 0x103], [qw(198.51.100.62 3006)]);
+media_ok($n1x, 7000, $m4, 0x103, @nat, $m3);
+
+# not if two calls have the same SSRC
+my ($n5, $m5, $m6) = new_call_nc([qw(198.51.100.63 40000)], [qw(198.51.100.62 3008)], [qw(198.51.100.62 3010)]);
+nat_signal('NAT 5', [qw(192.168.1.5 2000), 0xdead], [qw(198.51.100.62 3008)]);
+my @n5 = ('call-id' => cid(), 'from-tag' => ft(), 'to-tag' => tt());
+new_call_nc();
+nat_signal('NAT 6', [qw(192.168.1.6 2000), 0xdead], [qw(198.51.100.62 3010)]);
+media_dropped($n5, 7000, $m5, $m6);
+# until it's changed for one of them
+nat_signal('NAT 5 new SSRC', [qw(192.168.1.5 2000), 0x105], [qw(198.51.100.62 3008)], @n5);
+media_ok($n5, 7000, $m5, 0x105, $m6);
+
+# not if the address has been confirmed, or without endpoint learning
+my ($n7, $m7, $n7x) = new_call_nc([qw(198.51.100.64 2000)], [qw(198.51.100.62 3012)], [qw(198.51.100.64 2002)]);
+nat_signal('no NAT', [qw(198.51.100.64 2000), 0x107], [qw(198.51.100.62 3012)], 'endpoint-learning' => 'immediate');
+media_ok($n7, 7000, $m7, 0x107);
+wrong_source($n7x, 0x107, $m7);
+my ($n8, $m8) = new_call_nc([qw(198.51.100.65 2000)], [qw(198.51.100.62 3014)]);
+nat_signal('no learning', [qw(192.168.1.8 2000), 0x108], [qw(198.51.100.62 3014)], 'endpoint-learning' => 'off');
+wrong_source($n8, 0x108, $m8);
+
+# re-invite with another port, but the NAT keeps the previous one. confirmed after three seconds
+my ($n11, $m11, $n11x) = new_call_nc([qw(198.51.100.68 2000)], [qw(198.51.100.62 3020)], [qw(198.51.100.68 2002)]);
+nat_signal('NAT 11', [qw(192.168.1.11 2000), 0x10b], [qw(198.51.100.62 3020)]);
+media_ok($n11, 7000, $m11, 0x10b);
+nat_signal('NAT 11 re-invite', [qw(192.168.1.11 2002), 0x10b], [qw(198.51.100.62 3020)]);
+media_ok($n11, 7000, $m11, 0x10b);
+sleep(4);
+media_ok($n11, 7000, $m11, 0x10b);
+wrong_source($n11x, 0x10b, $m11);
+media_ok($n11, 7000, $m11, 0x10b);
+
+# the signalled private address is the real one of another peer
+my ($n12, $m12, $q12, $r12, $r13) = new_call_nc([qw(198.51.100.69 2000)], [qw(198.51.100.62 3022)],
+	[qw(192.168.1.12 2000)], [qw(198.51.100.62 3024)], [qw(198.51.100.62 3026)]);
+nat_signal('NAT 12', [qw(192.168.1.12 2000), 0x10c], [qw(198.51.100.62 3022)]);
+new_call_nc();
+nat_signal('private address', [qw(192.168.1.12 2000), 0x20c], [qw(198.51.100.62 3024)]);
+my $cid12 = cid();
+media_ok($q12, 7000, $r12, 0x20c, $m12);
+media_ok($n12, 7000, $m12, 0x10c, $r12);
+media_ok($q12, 7000, $r12, 0x20c, $m12);
+media_ok($r12, 7000, $q12, 0x21c, $n12);
+# also without an SSRC, if the media from behind the NAT was first
+rtpe_req('delete', 'delete', { 'call-id' => $cid12, 'from-tag' => '', 'delete-delay' => 0 });
+new_call_nc();
+nat_signal('private address without SSRC', [qw(192.168.1.12 2000)], [qw(198.51.100.62 3026)]);
+media_ok($q12, 7000, $r13, 0x30c, $m12);
+media_ok($n12, 7000, $m12, 0x10c, $r13);
+
+# SRTP: the peer gets through after a forged packet
+my ($n14, $m14, $n14x) = new_call_nc([qw(198.51.100.59 2000)], [qw(198.51.100.62 3028)], [qw(198.51.100.99 5000)]);
+my $srtp = { cs => $NGCP::Rtpclient::SRTP::crypto_suites{AES_CM_128_HMAC_SHA1_80},
+	key => 'QjnnaukLn7iwASAs0YLzPUplJkjOhTZK2dvOwo6c' };
+(my $savp = sdp_ssrc(qw(192.168.1.14 2000), 0x10e)) =~ s{RTP/AVP 0\n}{RTP/SAVP 0\na=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:$srtp->{key}\n};
+rtpe_req('offer', 'SRTP', { 'from-tag' => ft(), sdp => $savp, 'transport-protocol' => 'RTP/AVP', 'endpoint-learning' => 'immediate' });
+rtpe_req('answer', 'SRTP', { 'from-tag' => ft(), 'to-tag' => tt(), sdp => sdp_ssrc(qw(198.51.100.62 3028)) });
+wrong_source($n14x, 0x10e, $m14);
+$ts += 160;
+my @srtp = (0, $ts / 160, $ts, 0x10e, "\x0e" x 160);
+srtp_snd($n14, 7000, rtp(@srtp), $srtp);
+rcv($m14, 7000, rtpm(@srtp));
+wrong_source($n14x, 0x10e, $m14);
+
+# two calls from the same port of the NAT, at the same time
+my ($n15, $m15, $m16, $n15x) = new_call_nc([qw(198.51.100.58 2000)], [qw(198.51.100.62 3030)],
+	[qw(198.51.100.62 3032)], [qw(198.51.100.58 2002)]);
+my @imm = ('endpoint-learning' => 'immediate');
+nat_signal('NAT 15', [qw(192.168.1.15 2000), 0x10f], [qw(198.51.100.62 3030)], @imm);
+media_ok($n15, 7000, $m15, 0x10f);
+new_call_nc();
+nat_signal('NAT 16', [qw(192.168.1.16 2000), 0x110], [qw(198.51.100.62 3032)], @imm);
+for (1 .. 2) {
+	media_ok($n15, 7000, $m16, 0x110, $m15);
+	media_ok($n15, 7000, $m15, 0x10f, $m16);
+}
+
+# also if another call signals this address
+my ($m19) = new_call_nc([qw(198.51.100.62 3038)]);
+nat_signal('call 19', [qw(198.51.100.58 2000), 0x119], [qw(198.51.100.62 3038)], @imm);
+media_ok($n15, 7000, $m19, 0x119, $m15, $m16);
+media_ok($n15, 7000, $m15, 0x10f, $m16, $m19);
+
+# nothing is accepted from other addresses once one is confirmed
+my ($n17, $m17, $n17x, $m18) = new_call_nc([qw(198.51.100.57 2000)], [qw(198.51.100.62 3034)],
+	[qw(198.51.100.57 2002)], [qw(198.51.100.62 3036)]);
+nat_signal('SSRC without NAT', [qw(198.51.100.57 2000), 0x120], [qw(198.51.100.62 3034)]);
+media_ok($n17x, 7000, $m17, 0x120);
+media_ok($n17, 7000, $m17, 0x120);
+sleep(4);
+media_ok($n17, 7000, $m17, 0x120);
+wrong_source($n17x, 0x120, $m17);
+# and the signalled one isn't free for others
+new_call_nc();
+nat_signal('same endpoint', [qw(198.51.100.57 2000)], [qw(198.51.100.62 3036)]);
+media_ok($n17, 7000, $m17, 0x120, $m18);
+
+# the address may change with media-handover
+my ($n9, $m9, $n9x) = new_call_nc([qw(198.51.100.66 2000)], [qw(198.51.100.62 3016)], [qw(198.51.100.66 2002)]);
+nat_signal('handover', [qw(192.168.1.9 2000), 0x109], [qw(198.51.100.62 3016)], flags => ['media-handover']);
+media_ok($n9, 7000, $m9, 0x109);
+media_ok($n9x, 7000, $m9, 0x109);
+
+# rejected offer with another SSRC
+my ($n10, $m10) = new_call_nc([qw(198.51.100.67 2000)], [qw(198.51.100.62 3018)]);
+my @ts = (flags => ['track-state']);
+nat_signal('NAT 10', [qw(192.168.1.10 2000), 0x10a, 0x20a], [qw(198.51.100.62 3018)], @ts);
+rtpe_req('offer', 'NAT 10 again', { 'from-tag' => ft(), 'to-tag' => tt(), sdp => sdp_ssrc(qw(192.168.1.10 2000), 0x30a), @ts });
+$rb = rtpe_req('rollback', 'rollback', { 'from-tag' => ft(), 'to-tag' => tt() });
+is($rb->{'rolled-back'}, 1, 'rolled back');
+wrong_source($n10, 0x30a, $m10);
+media_ok($n10, 7000, $m10, 0x20a);
+unlike(rtpe_log(), qr/Drop due to strict-source/, 'no drops by strict-source');
 
 
 done_testing();

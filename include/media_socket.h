@@ -167,6 +167,9 @@ struct port_ops {
 	// after detach, when nothing uses the socket any more
 	void			(*close)(socket_t *, ports_q *, struct port_pool *);
 
+	// the address of the peer has been confirmed. Optional. call->master_lock is held
+	void			(*confirmed)(stream_fd *, const endpoint_t *);
+
 	bool			kernel; // packets can be forwarded by the kernel module
 };
 

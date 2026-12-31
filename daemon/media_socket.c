@@ -3415,6 +3415,8 @@ confirm_now:
 	ilog(LOG_INFO, "Confirmed peer address as %s%s%s", FMT_M(endpoint_print_buf(use_endpoint_confirm)));
 
 	phc->mp.sfd->confirmed = true;
+	if (phc->mp.sfd->spl.ops->confirmed)
+		phc->mp.sfd->spl.ops->confirmed(phc->mp.sfd, use_endpoint_confirm);
 
 update_peerinfo:
 	// if we're during the wait time, check the received address against the previously
