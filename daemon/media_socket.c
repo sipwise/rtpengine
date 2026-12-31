@@ -1273,7 +1273,7 @@ static struct socket_port_link pool_get_port(unsigned int port,
  * @param spec, interface specifications
  * @param out, a list of sockets for this particular session (not a global list)
  */
-static bool pool_get_ports(socket_port_q *out, unsigned int num_ports,
+static bool pool_get_ports(socket_port_q *out, unsigned int num_ports, unsigned int media_idx,
 		struct intf_spec *spec, const str *label)
 {
 	unsigned int allocation_attempts = 0, available_ports = 0, additional_port = 0, port = 0;
@@ -1433,10 +1433,10 @@ struct socket_port_link get_specific_port(unsigned int port,
 	return spec->ops->get_port(port, spec, label);
 }
 
-bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, struct local_intf *loc,
-		const str *label)
+bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, unsigned int media_idx,
+		struct local_intf *loc, const str *label)
 {
-	return loc->spec->ops->get_ports(out, num_ports, loc->spec, label);
+	return loc->spec->ops->get_ports(out, num_ports, media_idx, loc->spec, label);
 }
 
 void free_sfd_intf_list(struct sfd_intf_list *il) {

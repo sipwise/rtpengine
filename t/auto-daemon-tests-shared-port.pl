@@ -8,7 +8,7 @@ use Test::More;
 
 
 # one thread only: the mocked sockets of the test library don't support SO_REUSEPORT
-autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1 --shared-port=7000 --num-threads=1
+autotest_start(qw(--config-file=none -t -1 -i 203.0.113.1 --shared-port=7000 --shared-port-pairs=2 --num-threads=1
 			-n 2223 -f -L 7 -E --log-level-internals=7))
 		or die;
 
@@ -237,6 +237,38 @@ setup_call("call 30 re-invite $_", '198.51.100.90', 2000 + $_ * 10, qw(198.51.10
 media_dropped($a30, 7000, $b30);
 media_ok($a30[3], 7000, $b30, 0x1e);
 media_ok($a30[4], 7000, $b30, 0x1e);
+
+
+# with two pairs of ports, media sections use them in turn
+
+sub sdp3 {
+	my ($ip, $port) = @_;
+	return join('', "v=0\no=- 1545997027 1 IN IP4 $ip\ns=tester\nc=IN IP4 $ip\nt=0 0\n",
+		map { "m=audio " . ($port + $_ * 2) . " RTP/AVP 0\n" } (0 .. 2));
+}
+my @pa = map { ['198.51.100.85', 2000 + $_ * 2] } (0 .. 2);
+my @pb = map { ['198.51.100.86', 3000 + $_ * 2] } (0 .. 2);
+my @s = new_call_nc(@pa, @pb);
+my $o = rtpe_req('offer', 'three sections', { 'from-tag' => ft(), sdp => sdp3('198.51.100.85', 2000) });
+is_deeply([$o->{sdp} =~ /m=audio (\d+)/g], [7000, 7002, 7000], 'ports of the offer');
+my $a = rtpe_req('answer', 'three sections', { 'from-tag' => ft(), 'to-tag' => tt(), sdp => sdp3('198.51.100.86', 3000) });
+is_deeply([$a->{sdp} =~ /m=audio (\d+)/g], [7000, 7002, 7000], 'ports of the answer');
+for my $i (0 .. 2) {
+	my @other = @s[grep { $_ != $i + 3 && $_ != $i } (0 .. 5)];
+	media_ok($s[$i], $i == 1 ? 7002 : 7000, $s[$i + 3], 0xc0 + $i, @other);
+}
+
+
+# the port of a removed section is free for another call
+
+for my $cmd ([offer => 'from', '198.51.100.85', 2000], [answer => 'to', '198.51.100.86', 3000]) {
+	(my $sdp = sdp3(@$cmd[2, 3])) =~ s/m=audio (2004|3004) /m=audio 0 /;
+	rtpe_req($cmd->[0], 'third section removed', { 'from-tag' => ft(), 'to-tag' => tt(), sdp => $sdp });
+}
+my ($b19) = new_call_nc([qw(198.51.100.86 3010)]);
+setup_call('call 19', qw(198.51.100.85 2004 198.51.100.86 3010));
+media_ok($s[2], 7000, $b19, 0x19, $s[5]);
+media_ok($s[0], 7000, $s[3], 0xc0, $b19);
 
 
 done_testing();

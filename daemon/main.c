@@ -104,6 +104,7 @@ struct rtpengine_config rtpe_config = {
 	.homer_ng_capt_proto = 0x3d, // first available value in HEP proto specification
 	.port_min = 30000,
 	.port_max = 39999,
+	.shared_port_pairs = 1,
 	.redis_db = -1,
 	.redis_write_db = -1,
 	.redis_allowed_errors = -1,
@@ -329,7 +330,7 @@ static void validate_global_rtp_port_range(void) {
 				rtpe_config.port_min, rtpe_config.port_max);
 }
 static bool shared_port_valid(int port) {
-	return port >= 2 && port < 65535 && !(port & 1);
+	return port >= 2 && port + rtpe_config.shared_port_pairs * 2 - 1 <= 65535 && !(port & 1);
 }
 /**
  * Validate per iface port range when parsing config.
@@ -344,7 +345,7 @@ static void validate_interface_rtp_port_range(const struct intf_config *ic) {
 				STR_FMT(&ic->name));
 
 	if (ic->shared_port && !shared_port_valid(ic->shared_port))
-		die("Invalid shared-port for iface '" STR_FORMAT "': must be an even port",
+		die("Invalid shared-port for iface '" STR_FORMAT "': must be an even port, with room for all pairs of ports",
 				STR_FMT(&ic->name));
 
 	if (ic->port_min > ic->port_max)
@@ -841,6 +842,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "port-min",	'm', 0, G_OPTION_ARG_INT,	&rtpe_config.port_min,	"Lowest port to use for RTP",	"INT"		},
 		{ "port-max",	'M', 0, G_OPTION_ARG_INT,	&rtpe_config.port_max,	"Highest port to use for RTP",	"INT"		},
 		{ "shared-port", 0, 0, G_OPTION_ARG_INT,	&rtpe_config.shared_port, "Use this one port (and the next one for RTCP) for the media of all calls",	"INT"	},
+		{ "shared-port-pairs", 0, 0, G_OPTION_ARG_INT,	&rtpe_config.shared_port_pairs, "Spread the media sections of each call over this many pairs of shared ports",	"INT"	},
 		{ "redis",	'r', 0, G_OPTION_ARG_STRING,	&redisps,	"Connect to Redis database",	"[PW@]IP:PORT/INT"	},
 		{ "redis-write",'w', 0, G_OPTION_ARG_STRING,    &redisps_write, "Connect to Redis write database",      "[PW@]IP:PORT/INT"       },
 		{ "redis-subscribe", 0, 0, G_OPTION_ARG_STRING, &redisps_subscribe, "Connect to Redis subscribe database",      "[PW@]IP:PORT[/INT]"       },
@@ -1164,8 +1166,10 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 #endif
 
 	validate_global_rtp_port_range();
+	if (rtpe_config.shared_port_pairs < 1 || rtpe_config.shared_port_pairs > 32)
+		die("Invalid --shared-port-pairs: must be between 1 and 32");
 	if (rtpe_config.shared_port && !shared_port_valid(rtpe_config.shared_port))
-		die("Invalid --shared-port: must be an even port");
+		die("Invalid --shared-port: must be an even port, with room for all pairs of ports");
 
 	for (iter = if_a; iter && *iter; iter++) {
 		if (!if_addr_parse(&rtpe_config.interfaces, *iter, ifas))

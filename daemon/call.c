@@ -3938,7 +3938,7 @@ static bool media_open_ports(struct call_media *media) {
 			if (!get_specific_ports(&q, em->num_ports, em->wanted_port, em_il->local_intf, label))
 				return false;
 		}
-		else if (!get_consecutive_ports(&q, em->num_ports, em_il->local_intf, label))
+		else if (!get_consecutive_ports(&q, em->num_ports, media->index, em_il->local_intf, label))
 			return false;
 
 		struct socket_port_link *spl;

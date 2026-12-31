@@ -2,9 +2,10 @@
  * Shared ports: the media of many calls on one local port.
  *
  * With `shared-port` set, all calls use the same local port (and the next one for RTCP)
- * instead of taking ports from the port range. The packets are told apart by their source
- * address and port, which must be the ones that were signalled (symmetric RTP). Anything else
- * is dropped: a guess could put media into the wrong call.
+ * instead of taking ports from the port range. With `shared-port-pairs` larger than one,
+ * the media sections of a call are spread over that many pairs of ports. The packets are
+ * told apart by their source address and port, which must be the ones that were signalled
+ * (symmetric RTP). Anything else is dropped: a guess could put media into the wrong call.
  *
  * The port is opened once per thread with SO_REUSEPORT. The kernel then distributes the
  * packets by source address and port, which keeps each stream in order. Each stream_fd
@@ -28,7 +29,6 @@
 #include "bufferpool.h"
 #include "main.h"
 
-#define NUM_SHARED_PORTS 2 // RTP and RTCP
 #define SHARED_PORT_BUF (4 * 1024 * 1024)
 
 // How many addresses can belong to one stream. Previous ones are kept for late packets
@@ -331,8 +331,12 @@ static struct socket_port_link shared_port_link(struct shared_port *sp) {
 	return spl;
 }
 
+static unsigned int num_shared_ports(void) {
+	return rtpe_config.shared_port_pairs * 2;
+}
+
 static bool is_shared_port(const struct intf_spec *spec, unsigned int port) {
-	return port >= spec->shared_port && port < spec->shared_port + NUM_SHARED_PORTS;
+	return port >= spec->shared_port && port < spec->shared_port + num_shared_ports();
 }
 
 static bool shared_port_is_local(const struct intf_spec *spec, unsigned int port) {
@@ -345,14 +349,17 @@ static struct socket_port_link shared_port_get(unsigned int port, struct intf_sp
 	return pool_port_ops.get_port(port, spec, label);
 }
 
-static bool shared_ports_get(socket_port_q *out, unsigned int num_ports,
+static bool shared_ports_get(socket_port_q *out, unsigned int num_ports, unsigned int media_idx,
 		struct intf_spec *spec, const str *label)
 {
 	if (num_ports > 2)
-		return pool_port_ops.get_ports(out, num_ports, spec, label);
+		return pool_port_ops.get_ports(out, num_ports, media_idx, spec, label);
+
+	// the first media section uses the first pair of ports etc. (media_idx starts with 1)
+	unsigned int first = (media_idx - 1) % rtpe_config.shared_port_pairs * 2;
 
 	for (unsigned int i = 0; i < num_ports; i++) {
-		__auto_type spl = shared_port_link(spec->shared[i]);
+		__auto_type spl = shared_port_link(spec->shared[first + i]);
 		if (spl.socket.fd == -1) {
 			release_reserved_ports(out);
 			return false;
@@ -465,10 +472,10 @@ void shared_ports_init(void) {
 		if (rtpe_config.common.io_uring)
 			die("shared-port can't be used together with io-uring");
 
-		spec->shared = g_new0(struct shared_port *, NUM_SHARED_PORTS);
+		spec->shared = g_new0(struct shared_port *, num_shared_ports());
 		spec->ops = &shared_port_ops;
 
-		for (unsigned int i = 0; i < NUM_SHARED_PORTS; i++) {
+		for (unsigned int i = 0; i < num_shared_ports(); i++) {
 			endpoint_t ep = { .address = spec->local_address.addr, .port = spec->shared_port + i };
 
 			// interfaces with the same address use the same one

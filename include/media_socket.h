@@ -155,8 +155,8 @@ struct intf_spec {
  */
 struct port_ops {
 	// consecutive ports for one media section
-	bool			(*get_ports)(socket_port_q *out, unsigned int num_ports, struct intf_spec *,
-						const str *label);
+	bool			(*get_ports)(socket_port_q *out, unsigned int num_ports, unsigned int media_idx,
+						struct intf_spec *, const str *label);
 	// one specific port
 	struct socket_port_link	(*get_port)(unsigned int port, struct intf_spec *, const str *label);
 	bool			(*is_local)(const struct intf_spec *, unsigned int port);
@@ -441,9 +441,9 @@ struct socket_port_link get_specific_port(unsigned int port,
 __attribute__((nonnull(1, 4, 5)))
 bool get_specific_ports(socket_port_q *out, unsigned int num_ports, unsigned int port, struct local_intf *,
 		const str *label);
-__attribute__((nonnull(1, 3, 4)))
-bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, struct local_intf *,
-		const str *label);
+__attribute__((nonnull(1, 4, 5)))
+bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, unsigned int media_idx,
+		struct local_intf *, const str *label);
 
 extern const struct port_ops pool_port_ops;
 void reserve_port(struct port_pool *, unsigned int port);

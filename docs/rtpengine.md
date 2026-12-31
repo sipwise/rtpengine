@@ -365,6 +365,14 @@ at the command line. See the __\-\-config-file__ option below for details.
     use this option only with trusted peers. As section 4.2.1 suggests, the TOS
     value is set for each packet, so calls can use different ones.
 
+- __\-\-shared-port-pairs=__*INT*
+
+    The number of pairs of ports to use with __shared-port__, starting with the
+    given one. Defaults to 1. With a larger number, the first media section of
+    each call uses the first pair, the second one the next pair, and so on,
+    starting over when there are more of them. This keeps the local ports of a
+    call's streams different, for example in recordings.
+
 - __-L__, __\-\-log-level=__*INT*
 
     Takes an integer as argument and controls the highest log level which will be
