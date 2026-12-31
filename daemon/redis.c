@@ -1508,18 +1508,18 @@ static int json_get_hash(struct redis_hash *out,
 	int rc=0;
 
 	if (id == -1) {
-		rc = snprintf(key_concatted, MAXKEYLENGTH, "%s",key);
+		rc = snprintf(key_concatted, MAXKEYLENGTH, "%s", key);
 	} else {
-		rc = snprintf(key_concatted, MAXKEYLENGTH, "%s-%u",key,id);
+		rc = snprintf(key_concatted, MAXKEYLENGTH, "%s-%u", key,id);
 	}
-	if (rc>=MAXKEYLENGTH) {
-		rlog(LOG_ERROR,"Json key too long.");
+	if (rc >= MAXKEYLENGTH) {
+		rlog(LOG_ERROR, "Json key too long.");
 		return -1;
 	}
 
 	parser_arg dict = redis_parser->dict_get_expect(root, key_concatted, BENCODE_DICTIONARY);
 	if (!dict.gen) {
-		rlog(LOG_ERROR, "Could not read json member: %s",key_concatted);
+		rlog(LOG_DEBUG, "Could not read json member: %s", key_concatted);
 		return -1;
 	}
 
