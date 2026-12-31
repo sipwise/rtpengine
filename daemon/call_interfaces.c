@@ -204,7 +204,7 @@ static str call_update_lookup_udp(char **out, enum ng_opmode opmode, const char 
 
 	ret = streams_print(to_ml->medias,
 			sp.index, sp.index, out[RE_UDP_COOKIE], SAF_UDP);
-	rwlock_unlock_w(&c->master_lock);
+	call_unlock_signalled(c);
 
 	redis_update_onekey(c, rtpe_redis_write);
 
@@ -223,7 +223,7 @@ addr_fail:
 	goto unlock_fail;
 
 unlock_fail:
-	rwlock_unlock_w(&c->master_lock);
+	call_unlock_signalled(c);
 	ret = str_sprintf("%s E8\n", out[RE_UDP_COOKIE]);
 out:
 	obj_put(c);
@@ -298,7 +298,7 @@ static void streams_parse(const char *s, sdp_streams_q *q) {
 INLINE void call_unlock_release_update(call_t **c) {
 	if (!*c)
 		return;
-	rwlock_unlock_w(&(*c)->master_lock);
+	call_unlock_signalled(*c);
 	redis_update_onekey(*c, rtpe_redis_write);
 	obj_release(*c);
 }
@@ -718,7 +718,7 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char *addr)
 
 	dequeue_sdp_fragments(from_ml);
 
-	rwlock_unlock_w(&call->master_lock);
+	call_unlock_signalled(call);
 
 	if (!flags.no_redis_update) {
 			redis_update_onekey(call, rtpe_redis_write);
@@ -808,7 +808,7 @@ const char *call_rollback_ng(ng_command_ctx_t *ctx) {
 
 	int rolled_back = call_checkpoint_rollback(call, from_ml, to_ml);
 	parser->dict_add_int(ctx->resp, "rolled-back", rolled_back);
-	rwlock_unlock_w(&call->master_lock);
+	call_unlock_signalled(call);
 	redis_update_onekey(call, rtpe_redis_write);
 	obj_put(call);
 	return NULL;

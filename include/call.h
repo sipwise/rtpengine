@@ -1063,6 +1063,8 @@ TYPED_GHASHTABLE(subscription_store_ht, struct call_media, struct media_subscrip
 
 
 __attribute__((nonnull(1)))
+void call_unlock_signalled(call_t *c);
+__attribute__((nonnull(1)))
 void call_unlock_release(call_t *c);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(call_t, call_unlock_release)
 

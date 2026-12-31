@@ -317,6 +317,54 @@ at the command line. See the __\-\-config-file__ option below for details.
     based syntax is in use, then different port ranges can be configure for
     different interfaces (see below).
 
+- __\-\-shared-port=__*INT*
+
+    If set, the media of all calls uses this one local port, and the next one
+    for RTCP, instead of two ports per stream from the port range. It must be
+    an even number. This is meant for environments in which every port must be
+    published, such as containers without access to the host's network. It can
+    also be set per interface (see below), but not be switched off for one.
+
+    Received packets are assigned to calls by their source address and port,
+    which must be the ones that the peer advertises in its SDP (symmetric RTP),
+    with a different port for each stream. All others are dropped, so:
+
+    * Endpoint learning has no effect. Peers behind NAT work only if the
+      signalled address is the public one and the NAT keeps the port.
+    * Media that arrives before the SDP of its sender is dropped.
+    * If two calls signal the same remote endpoint, then the first one gets the
+      media until it ends or changes its endpoint. Calls should therefore always
+      be deleted: one that isn't takes the media of the next call from the same
+      endpoint, which also keeps it from timing out. A second instance with a
+      shared port as peer, or a call that passes through the same instance
+      twice, therefore doesn't work.
+    * A caller can claim the endpoint of a call that hasn't been signalled yet.
+      Use this option only with peers whose SDP is trusted, such as an SBC.
+
+    All calls share the receive buffers of a few sockets. For more than about
+    1000 calls either give the daemon the *CAP_NET_ADMIN* capability, or raise
+    the sysctl *net.core.rmem_max* to 4 MB.
+
+    If there is NAT with connection tracking in front of the daemon (as with
+    Docker or Kubernetes), use the __NAT-wait__ flag for two-way calls. Otherwise
+    a packet sent to a peer at the same moment as its first one arrives can make
+    the NAT change the peer's source port, even to one that another call uses at
+    the same address. Its media is then lost, or received as that of the other
+    call. The flag doesn't cover media that the daemon generates itself, nor a
+    peer that changes its port during the call.
+
+    Media sections with more than one pair of ports keep using the port range.
+    ICE makes no difference: addresses that it has checked are not used unless
+    they are the signalled ones. Packets received on a shared port are not
+    forwarded by the kernel module. Can't be combined with __io-uring__.
+
+    [RFC 8872](https://www.rfc-editor.org/rfc/rfc8872.html), section 4.2.2,
+    describes this use of one local port for many endpoints, with the addresses
+    and ports of both sides telling the flows apart. It expects ICE to verify the
+    address of the peer first. This is not done here, which is another reason to
+    use this option only with trusted peers. As section 4.2.1 suggests, the TOS
+    value is set for each packet, so calls can use different ones.
+
 - __-L__, __\-\-log-level=__*INT*
 
     Takes an integer as argument and controls the highest log level which will be
@@ -2044,7 +2092,8 @@ default name extracted from the name of the config section.
 
 Non-alias interfaces support the additional option __advertised__ to set the
 advertised address, as well as __port-min__ and __port-max__ to set a port
-range different from the global setting, and __exclude-ports__ taking a list of
+range different from the global setting, __shared-port__ to use a single port
+for all calls (see above), and __exclude-ports__ taking a list of
 semicolon-separated port numbers to exclude individual ports from the port
 range. Multiple interfaces sharing the same IP address are allowed to use
 different, possibly overlapping, port ranges. Round-robin interface usage is

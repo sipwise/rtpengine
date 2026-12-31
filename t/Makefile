@@ -138,6 +138,7 @@ include ../lib/common.Makefile
 	daemon-tests-dtx-clock \
 	daemon-tests-video \
 	daemon-tests-inject \
+	daemon-tests-shared-port \
 	daemon-tests-dtx-dtmf \
 	daemon-tests-ice-force-answer \
 	daemon-tests-redis-master-only \
@@ -249,6 +250,7 @@ daemon-tests: \
 	daemon-tests-dtmf-fanout \
 	daemon-tests-video \
 	daemon-tests-inject \
+	daemon-tests-shared-port \
 	daemon-tests-redis-master-only \
 	daemon-tests-redis-sentinel \
 	daemon-tests-redis-sentinel-start \
@@ -465,6 +467,9 @@ daemon-tests-video:	daemon-test-deps
 daemon-tests-inject:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-inject.pl
 
+daemon-tests-shared-port:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-shared-port.pl
+
 daemon-tests-codec-prefs:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-codec-prefs.pl
 
@@ -609,6 +614,7 @@ test-stats:	test-stats.o \
 	../daemon/load.o \
 	../daemon/media_player.o \
 	../daemon/media_socket.o \
+	../daemon/shared_port.o \
 	../daemon/memory_arena.o \
 	../daemon/mqtt.o \
 	../daemon/ng_client.o \
@@ -674,6 +680,7 @@ test-transcode:	test-transcode.o \
 	../daemon/load.o \
 	../daemon/media_player.o \
 	../daemon/media_socket.o \
+	../daemon/shared_port.o \
 	../daemon/memory_arena.o \
 	../daemon/mqtt.o \
 	../daemon/ng_client.o \

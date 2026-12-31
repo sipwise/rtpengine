@@ -758,7 +758,7 @@ static ports_q get_port_links(struct port_pool *pp, unsigned int port) {
 /**
  * This function reserves a port number, i.e. removes it from the pool.
  */
-static void reserve_port(struct port_pool *pp, unsigned int port) {
+void reserve_port(struct port_pool *pp, unsigned int port) {
 	if (!port_is_in_range(pp, port))
 		return;
 
@@ -802,7 +802,7 @@ static void release_reserved_port(struct port_pool *pp, ports_q *list, unsigned 
 	}
 }
 
-static void release_reserved_ports(socket_port_q *ports) {
+void release_reserved_ports(socket_port_q *ports) {
 	while (ports->length) {
 		__auto_type p = i_queue_pop_head(ports);
 		close_socket(&p->socket);
@@ -946,7 +946,8 @@ static void __interface_append(struct intf_config *ifa, sockfamily_t *fam, bool 
 	spec = NULL;
 	for (__auto_type l = spec_q->head; l; l = l->next) {
 		spec = l->data;
-		if (spec->port_pool.min == ifa->port_min && spec->port_pool.max == ifa->port_max)
+		if (spec->port_pool.min == ifa->port_min && spec->port_pool.max == ifa->port_max
+				&& spec->shared_port == ifa->shared_port)
 			break;
 		spec = NULL;
 	}
@@ -965,6 +966,7 @@ static void __interface_append(struct intf_config *ifa, sockfamily_t *fam, bool 
 		spec->port_pool.free_ports = g_new0(ports_list *, ifa->port_max - ifa->port_min + 1);
 		spec->port_pool.min = ifa->port_min;
 		spec->port_pool.max = ifa->port_max;
+		spec->shared_port = ifa->shared_port;
 		spec->ops = &pool_port_ops;
 
 		mutex_init(&spec->port_pool.free_list_lock);
@@ -4073,8 +4075,8 @@ done:
 	log_info_pop();
 }
 
-static void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
-		const struct sockaddr *sa, const struct re_address *ra,
+void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
+		const struct sockaddr *sa, const struct re_address *ra, const endpoint_t *ep,
 		int64_t tv)
 {
 	call_t *ca = sfd->call;
@@ -4100,6 +4102,8 @@ static void __stream_fd_recv(stream_fd *sfd, char *buf, size_t len,
 		sfd->socket.family->sockaddr2endpoint(&phc.mp.fsin, sa);
 	else if (ra)
 		kernel2endpoint(&phc.mp.fsin, ra);
+	else if (ep)
+		phc.mp.fsin = *ep;
 	phc.s = STR_LEN(buf, len);
 
 	__stream_fd_readable(&phc);
@@ -4113,7 +4117,7 @@ out:
 }
 
 static void stream_fd_recv(struct obj *obj, char *buf, size_t len, const struct sockaddr *sa, int64_t tv) {
-	__stream_fd_recv((stream_fd *) obj, buf, len, sa, NULL, tv);
+	__stream_fd_recv((stream_fd *) obj, buf, len, sa, NULL, NULL, tv);
 }
 
 
@@ -4125,7 +4129,7 @@ void stream_fd_kernel_input(stream_fd *sfd, char *buf, size_t len,
 
 	memcpy(bbuf + RTP_BUFFER_HEAD_ROOM, buf, len);
 
-	__stream_fd_recv(sfd, bbuf + RTP_BUFFER_HEAD_ROOM, len, NULL, src, tv);
+	__stream_fd_recv(sfd, bbuf + RTP_BUFFER_HEAD_ROOM, len, NULL, src, NULL, tv);
 
 	obj_put(sfd);
 }

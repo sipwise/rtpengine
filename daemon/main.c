@@ -42,6 +42,7 @@
 #include "ice.h"
 #include "socket.h"
 #include "media_socket.h"
+#include "shared_port.h"
 #include "homer.h"
 #include "recording.h"
 #include "auxlib.h"
@@ -327,6 +328,9 @@ static void validate_global_rtp_port_range(void) {
 		die("Invalid RTP port range: --port-min (%d) must not be greater than --port-max (%d)",
 				rtpe_config.port_min, rtpe_config.port_max);
 }
+static bool shared_port_valid(int port) {
+	return port >= 2 && port < 65535 && !(port & 1);
+}
 /**
  * Validate per iface port range when parsing config.
  */
@@ -337,6 +341,10 @@ static void validate_interface_rtp_port_range(const struct intf_config *ic) {
 
 	if (!rtp_port_valid(ic->port_max))
 		die("Invalid RTP port range for iface '" STR_FORMAT "': port-max must be between 1 and 65535",
+				STR_FMT(&ic->name));
+
+	if (ic->shared_port && !shared_port_valid(ic->shared_port))
+		die("Invalid shared-port for iface '" STR_FORMAT "': must be an even port",
 				STR_FMT(&ic->name));
 
 	if (ic->port_min > ic->port_max)
@@ -353,7 +361,7 @@ static void if_add_alias(intf_config_q *q, const str *name, const char *alias) {
 
 static bool if_add(intf_config_q *q, struct ifaddrs *ifas, const str *name,
 		const char *address, const char *adv_addr,
-		unsigned int port_min, unsigned int port_max,
+		unsigned int port_min, unsigned int port_max, unsigned int shared_port,
 		GList *exclud)
 {
 	GQueue addrs = G_QUEUE_INIT;
@@ -413,6 +421,7 @@ static bool if_add(intf_config_q *q, struct ifaddrs *ifas, const str *name,
 		ifa->advertised_address.type = ifa->local_address.type;
 		ifa->port_min = port_min;
 		ifa->port_max = port_max;
+		ifa->shared_port = shared_port;
 		ifa->exclude_ports = exclud;
 
 		// handle "base:suffix" separation for round-robin selection
@@ -454,6 +463,11 @@ static void add_if_from_config(const char *name, charp_ht ht, struct interface_c
 	if (p)
 		port_max = parse_interface_rtp_port(p, "port-max", name);
 
+	unsigned int shared_port = 0;
+	p = t_hash_table_lookup(ht, "shared-port");
+	if (p)
+		shared_port = parse_interface_rtp_port(p, "shared-port", name);
+
 	if (port_min > port_max)
 		die("Invalid RTP port range for iface '%s': port min (%d) must not be greater than port max (%d)",
 				name, port_min, port_max);
@@ -477,7 +491,7 @@ static void add_if_from_config(const char *name, charp_ht ht, struct interface_c
 	if (n2)
 		name = n2;
 
-	if (!if_add(icca->icq, icca->ifas, STR_PTR(name), address, adv_addr, port_min, port_max, exclud))
+	if (!if_add(icca->icq, icca->ifas, STR_PTR(name), address, adv_addr, port_min, port_max, shared_port, exclud))
 		die("Failed to parse interface information '%s' from config file", orig_name);
 }
 
@@ -566,7 +580,8 @@ static bool if_addr_parse(intf_config_q *q, char *s, struct ifaddrs *ifas) {
 	if (c)
 		*c++ = 0;
 
-	return if_add(q, ifas, &name, s, c, rtpe_config.port_min, rtpe_config.port_max, NULL);
+	return if_add(q, ifas, &name, s, c, rtpe_config.port_min, rtpe_config.port_max,
+			rtpe_config.shared_port, NULL);
 }
 
 
@@ -825,6 +840,7 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 		{ "offer-timeout",0,0,	G_OPTION_ARG_INT,	&offer_timeout,		"Timeout for incomplete one-sided calls",	"SECS"		},
 		{ "port-min",	'm', 0, G_OPTION_ARG_INT,	&rtpe_config.port_min,	"Lowest port to use for RTP",	"INT"		},
 		{ "port-max",	'M', 0, G_OPTION_ARG_INT,	&rtpe_config.port_max,	"Highest port to use for RTP",	"INT"		},
+		{ "shared-port", 0, 0, G_OPTION_ARG_INT,	&rtpe_config.shared_port, "Use this one port (and the next one for RTCP) for the media of all calls",	"INT"	},
 		{ "redis",	'r', 0, G_OPTION_ARG_STRING,	&redisps,	"Connect to Redis database",	"[PW@]IP:PORT/INT"	},
 		{ "redis-write",'w', 0, G_OPTION_ARG_STRING,    &redisps_write, "Connect to Redis write database",      "[PW@]IP:PORT/INT"       },
 		{ "redis-subscribe", 0, 0, G_OPTION_ARG_STRING, &redisps_subscribe, "Connect to Redis subscribe database",      "[PW@]IP:PORT[/INT]"       },
@@ -1148,6 +1164,8 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 #endif
 
 	validate_global_rtp_port_range();
+	if (rtpe_config.shared_port && !shared_port_valid(rtpe_config.shared_port))
+		die("Invalid --shared-port: must be an even port");
 
 	for (iter = if_a; iter && *iter; iter++) {
 		if (!if_addr_parse(&rtpe_config.interfaces, *iter, ifas))
@@ -1160,6 +1178,8 @@ static void options(int *argc, char ***argv, charp_ht templates) {
 			ic->port_min = rtpe_config.port_min;
 		if (!ic->port_max)
 			ic->port_max = rtpe_config.port_max;
+		if (!ic->shared_port)
+			ic->shared_port = rtpe_config.shared_port;
 
 		validate_interface_rtp_port_range(ic);
 
@@ -1983,6 +2003,8 @@ static void create_everything(void) {
 
 	rtpe_poller_threads = g_new0(struct poller_thread, num_poller_threads);
 
+	shared_ports_init();
+
 	if (call_init())
 		die("rtpe_callhash initialization fatal error");
 
@@ -2371,6 +2393,7 @@ int main(int argc, char **argv) {
 	g_free(rtpe_pollers);
 	g_free(rtpe_poller_threads);
 	release_closed_sockets();
+	shared_ports_free();
 	interfaces_free();
 #ifndef WITHOUT_NFTABLES
 	g_free( nftables_shutdown(rtpe_config.nftables_chain, rtpe_config.nftables_base_chain,

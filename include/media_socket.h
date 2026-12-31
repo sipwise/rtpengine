@@ -106,6 +106,7 @@ struct socket_port_link {
 	ports_q				links;
 	struct port_pool		*pp;
 	const struct port_ops		*ops;		// NULL = pool_port_ops
+	struct shared_port		*shared;	// owned by shared_port.c
 	IQUEUE_LINK link;
 };
 
@@ -137,16 +138,20 @@ struct intf_config {
 	struct intf_address		local_address;
 	struct intf_address		advertised_address;
 	unsigned int			port_min, port_max;
+	unsigned int			shared_port;	// 0 = disabled
 	GList				*exclude_ports;
 };
 struct intf_spec {
 	struct intf_address		local_address;
 	struct port_pool		port_pool;
 	const struct port_ops		*ops;
+	unsigned int			shared_port;	// first one. 0 = disabled
+	struct shared_port		**shared;	// RTP, RTCP, RTP, RTCP...
 };
 /**
  * Where the local ports for media come from, and how received packets get to their streams.
- * Usually each stream has a port of its own from the port pool. The first three are used through intf_spec, the others through socket_port_link.
+ * Usually each stream has a port of its own from the port pool. See shared_port.c for the
+ * alternative. The first three are used through intf_spec, the others through socket_port_link.
  */
 struct port_ops {
 	// consecutive ports for one media section
@@ -277,6 +282,7 @@ struct stream_fd {
 	int				active_read_events;
 	struct poller			*poller;
 	sendmsg_q			send_q;
+	struct shared_stream		*shared;	/* owned by shared_port.c, LOCK: call->master_lock */
 
 	unsigned int			users;
 
@@ -440,9 +446,14 @@ bool get_consecutive_ports(socket_port_q *out, unsigned int num_ports, struct lo
 		const str *label);
 
 extern const struct port_ops pool_port_ops;
+void reserve_port(struct port_pool *, unsigned int port);
+void release_reserved_ports(socket_port_q *);
 
 stream_fd *stream_fd_new(struct socket_port_link *, call_t *call, struct local_intf *lif);
 stream_fd *stream_fd_lookup(const endpoint_t *);
+// takes over the buffer. exactly one of the three source addresses must be given
+void __stream_fd_recv(stream_fd *, char *buf, size_t len, const struct sockaddr *,
+		const struct re_address *, const endpoint_t *, int64_t tv);
 
 __attribute__((nonnull(1)))
 void stream_fd_release(stream_fd *);

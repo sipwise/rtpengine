@@ -2900,7 +2900,7 @@ err4:
 err3:
 	redis_hash_destroy(&call);
 err2:
-	rwlock_unlock_w(&c->master_lock);
+	call_unlock_signalled(c);
 err1:
 	redis_parsed_record_free(&parsed);
 	if (rr_jsonStr)
