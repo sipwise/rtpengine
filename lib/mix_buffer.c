@@ -91,7 +91,7 @@ static void fill_up_to(struct mix_buffer *mb, unsigned int up_to) {
 	mb->head_write_pos += tail_room;
 	mb->fill += tail_room;
 
-	if (needed) {
+	if (needed || mb->head_write_pos == mb->size) {
 		// ran against the end of the buffer. fill up from beginning
 		memset(mb->buf.c, 0, needed * mb->sample_size_channels);
 		mb->head_write_pos = needed;
