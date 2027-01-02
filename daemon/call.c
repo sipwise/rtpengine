@@ -1647,18 +1647,26 @@ static bool reorder_sdes_preferences(sdes_q *sdes_in, const str_q *offered_order
 	bool ret = false;
 	sdes_list *insert_pos = sdes_in->head; // first preffered suite goes first in the list
 
-	for (str_list *l = offered_order->head; l; l = l->next) {
+	for (str_list *l = offered_order->head; l && insert_pos; l = l->next) {
 		str * cs_name = l->data;
 
-		// find matching suites in `sdes_in` after the current insert position and
+		// find matching suites in `sdes_in` from the current insert position on and
 		// move them up
-		__auto_type elem = t_list_find_custom(insert_pos->next, cs_name, crypto_params_sdes_cmp);
+		__auto_type elem = t_list_find_custom(insert_pos, cs_name, crypto_params_sdes_cmp);
 
 		if (!elem)
 			continue;
 
-		// found a match: remove from list at current position and insert at
-		// the insert position, then advance insert position
+		ret = true;
+
+		// already in place: only advance the insert position
+		if (elem == insert_pos) {
+			insert_pos = insert_pos->next;
+			continue;
+		}
+
+		// found a match: remove from list at current position and insert before
+		// the insert position, which stays the first entry not yet placed
 		__auto_type cps_found = elem->data;
 
 		ilog(LOG_DEBUG, "Reordering suites for offerer, prioritising: %s (cps tag: %d)",
@@ -1666,9 +1674,6 @@ static bool reorder_sdes_preferences(sdes_q *sdes_in, const str_q *offered_order
 
 		t_queue_delete_link(sdes_in, elem);
 		t_queue_insert_before(sdes_in, insert_pos, cps_found);
-		insert_pos = insert_pos->next;
-
-		ret = true;
 	}
 
 	return ret;
