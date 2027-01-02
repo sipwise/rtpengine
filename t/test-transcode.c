@@ -440,6 +440,165 @@ static void dtmf(const char *s) {
 #endif
 #define AMR_WB_payload_noe "\xf1\xfc\xc1\x82\x04\x1d\xcc\x88\xc8\x34\xd4\x18\x84\xb1\xdf\x38\xba\xa1\x03\x9b\xbd\x13\x79\x1f\xf2\x53\x33\x16\x17\x7b\x73\x17\x5f\x1b\x05\x1f\x70" // bandwidth efficient
 
+static encoder_t *new_opus_encoder(str spec, int rate) {
+	rtp_payload_type pt = {0};
+	bool parsed = codec_parse_payload_type(&pt, &spec);
+	assert(parsed);
+	codec_def_t *def = codec_find(&pt.encoding, MT_AUDIO);
+	assert(def);
+
+	const format_t input = { .clockrate = rate, .channels = 1, .format = AV_SAMPLE_FMT_S16 };
+	const format_t output = { .clockrate = pt.clock_rate, .channels = pt.channels, .format = -1 };
+	encoder_t *enc = encoder_new();
+	int ret = encoder_config_fmtp(enc, def, pt.bitrate, pt.ptime, &input, &output, NULL,
+			NULL, &pt.format_parameters, &pt.codec_opts);
+	assert(ret == 0);
+	assert(enc->actual_format.clockrate == rate && enc->actual_format.channels == 1);
+	return enc;
+}
+
+static void test_opus_dred_encoder(str spec, int expected_frames) {
+	encoder_t *enc = new_opus_encoder(spec, 8000);
+#ifdef OPUS_GET_DRED_DURATION
+	opus_int32 frames = -1;
+	int ret = opus_encoder_ctl(enc->opus, OPUS_GET_DRED_DURATION(&frames));
+	// The installed headers can expose DRED even when the library omits it.
+	assert(ret == OPUS_UNIMPLEMENTED || (ret == OPUS_OK && frames == expected_frames));
+#endif
+
+	// Ordinary encoding must still work with old or DRED-disabled libopus.
+	opus_int16 pcm[160] = {0};
+	unsigned char packet[1275];
+	int len = opus_encode(enc->opus, pcm, 160, packet, sizeof(packet));
+	assert(len > 0);
+	assert(opus_packet_get_nb_samples(packet, len, 8000) == 160);
+	encoder_free(enc);
+}
+
+static int check_opus_frame(decoder_t *dec, AVFrame *frame, void *u1, void *u2) {
+	int *count = u1;
+	bool *silent = u2;
+	static const int16_t zeros[160] = {0};
+	assert(frame->format == AV_SAMPLE_FMT_S16);
+	assert(frame->sample_rate == 8000);
+	assert(frame->nb_samples == 160);
+	assert(frame->pts == *count * 160);
+	if (silent)
+		*silent = !memcmp(frame->data[0], zeros, sizeof(zeros));
+	(*count)++;
+	av_frame_free(&frame);
+	return 0;
+}
+
+static void test_opus_silence_dtx(const str *opts) {
+	const format_t opus_fmt = { .clockrate = 48000, .channels = 2 };
+	const format_t pcm_fmt = { .clockrate = 8000, .channels = 1, .format = AV_SAMPLE_FMT_S16 };
+	codec_def_t *def = codec_find(&STR_CONST("opus"), MT_AUDIO);
+	decoder_t *dec = decoder_new_fmtp(def, &opus_fmt, 20, &pcm_fmt, NULL, NULL, opts);
+	assert(dec && dec->dtx.method_id == DTX_SILENCE);
+
+	// The sender never includes redundancy. Lose two packets in a row.
+	encoder_t *enc = new_opus_encoder(STR_CONST("opus/48000/2/32000/20"), 8000);
+	unsigned char packet[1275];
+	str data = STR_LEN(packet, 0);
+	opus_int16 pcm[160];
+	for (int i = 0; i < 160; i++)
+		pcm[i] = (i * 7919 & 0x7fff) - 16384;
+	int count = 0;
+	bool silent = false;
+	for (int i = 0; i <= 3; i++) {
+		data.len = opus_encode(enc->opus, pcm, 160, packet, sizeof(packet));
+		assert(data.len > 0);
+		if (!i) {
+			int ret = decoder_input_data(dec, &data, 0, false, check_opus_frame, &count, &silent);
+			assert(!ret && count == 1 && !silent);
+		}
+	}
+
+	// The next packet arrives between deadlines. Neither tick may be skipped.
+	int ret = decoder_dtx(dec, 960, 20, NULL, check_opus_frame, &count, &silent);
+	assert(!ret && count == 2 && silent);
+	struct decoder_lookahead next = { .offset_ms = 20, .payload = str_dup(&data) };
+	ret = decoder_dtx(dec, 1920, 20, &next, check_opus_frame, &count, &silent);
+	assert(!ret && count == 3 && silent && !next.recovered);
+	str_free(next.payload);
+	ret = decoder_input_data(dec, &data, 2880, false, check_opus_frame, &count, &silent);
+	assert(!ret && count == 4 && !silent);
+	encoder_free(enc);
+	decoder_close(dec);
+}
+
+#ifdef OPUS_SET_DRED_DURATION
+static void test_opus_dred_decoder(void) {
+	const format_t opus_fmt = { .clockrate = 48000, .channels = 2 };
+	const format_t pcm_fmt = { .clockrate = 8000, .channels = 1, .format = AV_SAMPLE_FMT_S16 };
+	codec_def_t *def = codec_find(&STR_CONST("opus"), MT_AUDIO);
+	decoder_t *dec = decoder_new_fmtp(def, &opus_fmt, 20, &pcm_fmt, NULL, NULL, NULL);
+	assert(dec && !dec->recover);
+	decoder_close(dec);
+
+	dec = decoder_new_fmtp(def, &opus_fmt, 20, &pcm_fmt, NULL, NULL, &STR_CONST("dred_duration=200"));
+	assert(dec && dec->recover);
+
+	// A wideband Opus sender and a narrowband PCMA receiver.
+	encoder_t *enc = new_opus_encoder(STR_CONST("opus/48000/2/36000/20//packet_loss=25;dred_duration=200"), 16000);
+	opus_int32 duration;
+	int ret = opus_encoder_ctl(enc->opus, OPUS_GET_DRED_DURATION(&duration));
+	unsigned char packet[1275];
+	str data = STR_LEN(packet, 0);
+	struct decoder_lookahead next = { .offset_ms = 40 };
+	frame_q frames = TYPED_GQUEUE_INIT;
+	// A regular Opus silence packet has no redundancy.
+	str silence = STR_CONST("\xf8\xff\xfe");
+	next.payload = str_dup(&silence);
+	bool recovered = dec->recover(dec, &next, 20, &frames);
+	assert(!recovered && !frames.length);
+	g_clear_pointer(&next.payload, str_free);
+	if (ret == OPUS_UNIMPLEMENTED || !dec->recover)
+		goto out;
+
+	// Feed 20 ms frames, omitting two consecutive packets. The timer must
+	// emit one frame per tick and decode the queued packet normally afterwards.
+	int count = 0;
+	uint32_t seed = 1;
+	for (unsigned int i = 0; i <= 22; i++) {
+		opus_int16 pcm[320];
+		for (unsigned int j = 0; j < G_N_ELEMENTS(pcm); j++) {
+			seed = seed * 1664525u + 1013904223u;
+			pcm[j] = (seed >> 17) - 16384;
+		}
+		int len = opus_encode(enc->opus, pcm, 320, packet, sizeof(packet));
+		assert(len > 0);
+		data.len = len;
+		if (i >= 20)
+			continue;
+		ret = decoder_input_data(dec, &data, i * 960, false, check_opus_frame, &count, NULL);
+		assert(ret == 0);
+	}
+	assert(count == 20);
+	next.payload = str_dup(&data);
+	next.offset_ms = 220;
+	recovered = dec->recover(dec, &next, 20, &frames);
+	assert(!recovered && !frames.length);
+	str *first = next.payload;
+	for (int i = 20; i < 22; i++) {
+		if (i == 21)
+			next.payload = str_dup(&data);
+		next.offset_ms = (22 - i) * 20;
+		bool silent = true;
+		ret = decoder_dtx(dec, i * 960, 20, &next, check_opus_frame, &count, &silent);
+		assert(ret == 0 && count == i + 1 && !silent && next.recovered);
+		assert(dec->codec_options.opus.packet == first);
+		g_clear_pointer(&next.payload, str_free);
+	}
+	ret = decoder_input_data(dec, &data, 22 * 960, false, check_opus_frame, &count, NULL);
+	assert(ret == 0 && count == 23 && !dec->codec_options.opus.packet);
+out:
+	encoder_free(enc);
+	decoder_close(dec);
+}
+#endif
+
 int main(void) {
 	rtpe_common_config_ptr = &rtpe_config.common;
 	bufferpool_init();
@@ -453,6 +612,24 @@ int main(void) {
 	RAND_seed(&random_seed, sizeof(random_seed));
 	statistics_init();
 	codecs_init();
+
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20/dred_duration=200"), 0); // fmtp, not encoder options
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=0"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10"), 1);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//packet_loss=25;dred_duration=200"), 20);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=1040"), 104);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=1050"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=15"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=-10"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10ms"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=10\0ms"), 0);
+	test_opus_dred_encoder(STR_CONST("opus/48000/2/64000/20//dred_duration=4294967396"), 0);
+	test_opus_silence_dtx(NULL);
+	test_opus_silence_dtx(&STR_CONST("dred_duration=200"));
+#ifdef OPUS_SET_DRED_DURATION
+	test_opus_dred_decoder();
+#endif
 
 	// plain
 	start();

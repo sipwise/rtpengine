@@ -48,6 +48,39 @@ the necessary conversions.
 If repacketization (using the `ptime` option) is requested, the transcoding feature will also be
 engaged for the call, even if no additional codecs were requested.
 
+## Opus packet loss recovery
+
+Set the local Opus codec option `dred_duration` in the initial offer to enable
+Deep Redundancy (DRED) on a transcoded leg. For example, when offering Opus
+to a peer on behalf of a PCMA endpoint, use this NG codec dictionary.
+
+```json
+{"codec":{"transcode":["opus/48000/2/64000/20//packet_loss=25;dred_duration=200"]}}
+```
+
+If the peer selects Opus, the encoder can include redundancy for earlier
+speech. On the return path the peer must itself send compatible DRED data.
+The models in libopus 1.5 and 1.6 are incompatible. An Opus negotiation alone
+does not establish that either side sends or can use DRED.
+
+For recovery, the daemon needs a nonzero `--dtx-delay` and synchronous
+transcoding (`--codec-num-threads=0`). The global delay adds latency to
+buffered streams. Setting `dred_duration` does not change it. At each missing
+frame's playout time the decoder can use the next packet already in the DTX
+queue if its redundancy covers that frame within the configured window.
+The next packet stays queued for normal decoding.
+
+Recovery requires a matching sequence and timestamp gap at a fixed packet
+duration. A new talkspurt, a pause with continuous sequence numbers, or
+missing or incompatible redundancy leaves normal DTX handling in place.
+By default the native Opus decoder emits one silent frame per missing
+packet interval at the decoder sample rate. This keeps the next received
+frame in its original time slot, including when DRED is disabled.
+Configured comfort noise (`--dtx-cn-params`) still takes precedence over silence.
+
+No additional buffering is introduced. Passthrough streams, asynchronous
+decoding and external codec chains do not use this recovery path.
+
 ## G.729 support
 
 As *ffmpeg* does not currently provide an encoder for G.729, transcoding support for it is available
